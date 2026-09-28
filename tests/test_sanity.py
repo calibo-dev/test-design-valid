@@ -1,4 +1,4 @@
-from latest_ai_development.config.settings import get_graph_config
+from latest_ai_development.config.settings import get_graph_config, normalize_graph_config
 from latest_ai_development.graph.state import OUTPUT_FIELDS
 from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
 
@@ -19,3 +19,45 @@ def test_langgraph_template_has_expected_graph_structure():
     for edge in graph_config.get("edges", []):
         assert edge["from"] in nodes
         assert edge["to"] == "END" or edge["to"] in nodes
+
+
+def test_normalize_graph_config_preserves_explicit_final_output_field():
+    graph_config = normalize_graph_config(
+        {
+            "graph": {
+                "entry_node": "start",
+                "final_output_field": "explicit_response",
+                "nodes": [],
+            }
+        }
+    )
+
+    assert graph_config["final_output_field"] == "explicit_response"
+
+
+def test_normalize_graph_config_infers_final_output_field_from_single_output_mapping():
+    graph_config = normalize_graph_config(
+        {
+            "graph": {
+                "entry_node": "start",
+                "nodes": [],
+                "output_mapping": {"response": "final_response"},
+            }
+        }
+    )
+
+    assert graph_config["final_output_field"] == "final_response"
+
+
+def test_normalize_graph_config_infers_final_output_field_from_single_output_schema():
+    graph_config = normalize_graph_config(
+        {
+            "graph": {
+                "entry_node": "start",
+                "nodes": [],
+                "output_schema": {"final_response": {"type": "string"}},
+            }
+        }
+    )
+
+    assert graph_config["final_output_field"] == "final_response"
