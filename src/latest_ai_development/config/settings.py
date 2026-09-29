@@ -178,6 +178,16 @@ def normalize_graph_config(config: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(graph, dict):
         return config
 
+    final_output_field = graph.get("final_output_field")
+    if not final_output_field:
+        output_mapping = graph.get("output_mapping")
+        if isinstance(output_mapping, dict) and len(output_mapping) == 1:
+            final_output_field = next(iter(output_mapping.values()))
+        else:
+            output_schema = graph.get("output_schema")
+            if isinstance(output_schema, dict) and len(output_schema) == 1:
+                final_output_field = next(iter(output_schema))
+
     normalized = {key: value for key, value in config.items() if key != "graph"}
     normalized.update(
         {
@@ -185,7 +195,7 @@ def normalize_graph_config(config: dict[str, Any]) -> dict[str, Any]:
             "description": graph.get("description"),
             "entry_point": graph.get("entry_node"),
             "end_nodes": graph.get("end_nodes", []),
-            "final_output_field": graph.get("final_output_field"),
+            "final_output_field": final_output_field,
         }
     )
 
