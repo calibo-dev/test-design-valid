@@ -220,8 +220,6 @@ def _validate_agents_config() -> None:
             agent_config.get("writes_state", []),
             field_name=f"Agent '{agent_id}' writes_state",
         )
-        if not reads_state:
-            raise ValueError(f"Agent '{agent_id}' must read at least one state field")
         if not writes_state:
             raise ValueError(f"Agent '{agent_id}' must write at least one state field")
 
