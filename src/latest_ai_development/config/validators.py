@@ -10,6 +10,7 @@ from typing import Any
 from latest_ai_development.config.settings import (
     BASE_DIR,
     get_agents_config,
+    get_connections_config,
     get_graph_config,
     get_mcp_config,
     get_models_config,
@@ -20,6 +21,7 @@ from latest_ai_development.config.settings import (
 from latest_ai_development.graph.state import InputState, OutputState, State
 from latest_ai_development.llm.model_settings import get_model_settings
 from latest_ai_development.nodes.workflow_nodes import NODE_REGISTRY, ROUTER_REGISTRY
+from latest_ai_development.tools.connection import resolve_tool_config
 
 
 def _validate_provider_model_section(
@@ -70,7 +72,25 @@ def _require_string_list(value: Any, *, field_name: str) -> list[str]:
     return values
 
 
+def _validate_connections_config() -> None:
+    connections = get_connections_config().get("connections")
+    if not isinstance(connections, Mapping):
+        raise ValueError("connection.yml must define a 'connections' mapping")
+    for name, connection in connections.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(connection, Mapping):
+            raise ValueError("connection.yml entries require non-empty names and mappings")
+        connector = connection.get("connector")
+        if not isinstance(connector, Mapping) or any(
+            not isinstance(connector.get(key), str) or not connector[key].strip()
+            for key in ("category", "type")
+        ):
+            raise ValueError(f"Connection '{name}' requires connector.category and connector.type")
+        if not isinstance(connection.get("configuration"), Mapping):
+            raise ValueError(f"Connection '{name}' configuration must be a mapping")
+
+
 def _validate_tools_config() -> set[str]:
+    _validate_connections_config()
     tools = get_tools_config().get("tools")
     if not isinstance(tools, Mapping):
         raise ValueError("tools.yaml must define a 'tools' mapping")
@@ -80,6 +100,7 @@ def _validate_tools_config() -> set[str]:
             raise ValueError("tools.yaml tool names must be non-empty strings")
         if not isinstance(tool_config, Mapping):
             raise ValueError(f"Tool '{tool_name}' configuration must be a mapping")
+        tool_config = resolve_tool_config(tool_name, tool_config)
         factory = tool_config.get("factory")
         if not isinstance(factory, str) or not factory.strip():
             raise ValueError(f"Tool '{tool_name}' must define a factory reference")
@@ -98,6 +119,8 @@ def _validate_tools_config() -> set[str]:
         factory_kwargs = tool_config.get("factory_kwargs", {})
         if not isinstance(factory_kwargs, Mapping):
             raise ValueError(f"Tool '{tool_name}' factory_kwargs must be a mapping")
+        if "connection_name" in tool_config and "tool_config" in factory_kwargs:
+            raise ValueError(f"Tool '{tool_name}' must not override its named connection")
         resolved_kwargs = dict(factory_kwargs)
         parameters = signature(resolved_factory).parameters
         if "tool_name" in parameters:

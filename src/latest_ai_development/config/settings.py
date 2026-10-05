@@ -151,6 +151,10 @@ class Settings(BaseSettings):
         return CONFIG_DIR / "tools.yaml"
 
     @property
+    def connections_config_path(self) -> Path:
+        return CONFIG_DIR / "connection.yml"
+
+    @property
     def mcp_config_path(self) -> Path:
         return CONFIG_DIR / "mcp.yaml"
 
@@ -320,3 +324,8 @@ def get_tools_config() -> dict[str, Any]:
 @lru_cache
 def get_mcp_config() -> dict[str, Any]:
     return load_yaml_file(get_settings().mcp_config_path)
+
+
+@lru_cache
+def get_connections_config() -> dict[str, Any]:
+    return load_yaml_file(get_settings().connections_config_path)

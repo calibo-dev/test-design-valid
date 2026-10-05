@@ -10,6 +10,7 @@ from latest_ai_development.config.settings import (
     get_graph_config,
     get_tools_config,
 )
+from latest_ai_development.tools.connection import resolve_tool_config
 
 REGISTERED_TOOLS: dict[str, Any] = {}
 
@@ -48,6 +49,7 @@ def _load_configured_tool(tool_name: str) -> Any:
     if not isinstance(tool_config, Mapping):
         return None
 
+    tool_config = resolve_tool_config(tool_name, tool_config)
     factory_reference = tool_config.get("factory")
     if not isinstance(factory_reference, str):
         return None
@@ -64,6 +66,8 @@ def _load_configured_tool(tool_name: str) -> Any:
     factory_kwargs = tool_config.get("factory_kwargs", {})
     if not isinstance(factory_kwargs, Mapping):
         raise ValueError(f"Tool '{tool_name}' factory_kwargs must be a mapping")
+    if "connection_name" in tool_config and "tool_config" in factory_kwargs:
+        raise ValueError(f"Tool '{tool_name}' must not override its named connection")
     resolved_kwargs = dict(factory_kwargs)
     parameters = signature(factory).parameters
     if "tool_name" in parameters:

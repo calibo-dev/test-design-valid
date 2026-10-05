@@ -65,7 +65,9 @@ new handwritten runtime plumbing for every generated workflow.
 | File | Responsibility | Codegen ownership |
 | --- | --- | --- |
 | `config/agents.yaml` | Agent identity, role, prompt, provider, model, tool/MCP assignments, state reads, and state writes | Generated or updated |
-| `config/tools.yaml` | Python tool names and factory references | Generated or updated when tools change |
+| `config/tools.yaml` | Tool names, behavior, factories and connection references | Generated or updated when tools change |
+| `config/connection.yml` | Named non-secret connector settings | Generated or updated when connections change |
+| `tools/connection.py` | Connection resolution and generated connection helpers | Preserve resolver when adding connector functions |
 | `config/mcp.yaml` | MCP server transports and connection metadata | Generated or updated when MCP servers change |
 | `config/graph_config.yaml` | Entry/end nodes, deterministic operation metadata, agent nodes, direct edges, conditional routes, and tracing labels | Generated or updated |
 | `graph/state.py` | Explicit typed public input, internal state, reducers, defaults, and public output | Generated or updated |
@@ -286,8 +288,9 @@ After the template exposes stable extension points, agent-orch should:
 4. Record deterministic operation type, description, parameters, reads, and
    writes in graph configuration and implement every deterministic callable in
    `workflow_nodes.py`.
-5. Write Python tool factories to `tools.yaml`, MCP server connections to
-   `mcp.yaml`, and generate only assigned tool modules and connector helpers.
+5. Write tool factories and behavior to `tools.yaml`, named connector settings
+   to `connection.yml`, and MCP server connections to `mcp.yaml`. Generate only
+   assigned tool modules; put connection helpers in `tools/connection.py`.
 6. Detect imported direct dependencies and update `pyproject.toml` and `uv.lock`
    when needed.
 7. Run the template-owned test suite without rewriting it for generated agent names.

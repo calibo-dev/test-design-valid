@@ -18,7 +18,10 @@ runtime infrastructure.
   state updates only.
 - `src/latest_ai_development/config/models.yaml` owns provider generation defaults
   and fallback configuration.
-- `src/latest_ai_development/config/tools.yaml` owns Python tool factories.
+- `src/latest_ai_development/config/tools.yaml` owns tool factories and behavior.
+- `src/latest_ai_development/config/connection.yml` owns named connection settings.
+- `src/latest_ai_development/tools/connection.py` owns connection resolution and
+  generated connector-specific secret, connection and lifecycle functions.
 - `src/latest_ai_development/config/mcp.yaml` owns MCP server transport settings.
 - `workflow.py` derives required request fields and public response fields from
   `InputState` and `OutputState`; `/ask` accepts those fields dynamically.
@@ -121,7 +124,12 @@ and remove duplicate names within an individual agent configuration.
 
 Use `factory_kwargs` only for non-secret constructor values such as table scope
 or feature flags. Keep credentials in environment variables or the secrets
-manager. Optional description, connector, tags, and usage/non-usage guidelines
+manager. Put connector metadata and non-secret configuration in `connection.yml`;
+reference it with `connection_name` in `tools.yaml`. Do not duplicate connection
+settings in tools or override resolved `tool_config` through `factory_kwargs`.
+Generated connection helpers must preserve `resolve_tool_config`; keep tool input
+schemas, metadata retrieval and query execution in the generated tool module.
+Optional description, tags, and usage/non-usage guidelines
 should describe the generated tool without changing runtime wiring.
 
 MCP configuration is validated by this POC, but MCP client execution requires an
