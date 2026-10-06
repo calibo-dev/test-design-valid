@@ -441,6 +441,36 @@ def test_structured_outputs_preserve_nested_required_fields(legacy):
             model.model_validate(invalid)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_structured_output_preserves_typed_dictionary_values(legacy):
+    from pydantic import ValidationError
+
+    from latest_ai_development.nodes.agent_node_builder import _build_response_format
+
+    properties = {
+        "revenue": {"type": "object", "additionalProperties": {"type": "number"},
+                    "nullable": True},
+        "regional_revenue": {"type": "object", "additionalProperties": {
+            "type": "object", "additionalProperties": {"type": "number"}}},
+    }
+    schema = ({key: {**value, "required": True} for key, value in properties.items()}
+              if legacy else {"properties": properties, "required": list(properties)})
+    model = _build_response_format("Revenue", {
+        "output_mapping": {key: key for key in properties}, "output_schema": schema,
+    })
+    good = {"revenue": {"A": 12.5}, "regional_revenue": {"Asia": {"A": 10.0}}}
+    assert model.model_validate(good).model_dump() == good
+    assert model.model_validate({**good, "revenue": None}).revenue is None
+    assert model.model_validate({**good, "revenue": {}}).revenue == {}
+    assert model.model_json_schema()["properties"]["revenue"]["anyOf"][0][
+        "additionalProperties"] == {"type": "number"}
+    for invalid in ({**good, "revenue": {"A": "invented"}},
+                    {**good, "regional_revenue": {"Asia": {"A": "invented"}}},
+                    {"regional_revenue": good["regional_revenue"]}):
+        with pytest.raises(ValidationError):
+            model.model_validate(invalid)
+
+
 def test_structured_output_preserves_nullable_values_and_constraints():
     from pydantic import ValidationError
 

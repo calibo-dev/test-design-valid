@@ -119,7 +119,9 @@ def _output_type(spec: Mapping[str, Any], name: str, fallback: Any = Any) -> Any
             extra="forbid" if spec.get("additionalProperties") is False else "allow",
         ), **fields)
     elif kind == "object":
-        result = dict[str, Any]
+        values = spec.get("additionalProperties")
+        value_type = _output_type(values, name + "Value") if isinstance(values, Mapping) else Any
+        result = GenericAlias(dict, (str, value_type))
     constraints = {target: spec[source] for source, target in (
         ("minimum", "ge"), ("maximum", "le"), ("exclusiveMinimum", "gt"),
         ("exclusiveMaximum", "lt"), ("minLength", "min_length"),
