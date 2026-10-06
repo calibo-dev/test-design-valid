@@ -58,8 +58,21 @@ agents:
   sentiment_classifier:
     role: Customer feedback sentiment classifier
     prompt: prompts/sentiment_classifier.md
-    provider: openai
-    model: gpt-4.1-mini
+    model:
+      primary:
+        provider: OpenAI
+        modelId: gpt-4.1-mini
+        generationDefaults:
+          temperature: 0.3
+          topP: 1.0
+          maxOutputTokens: 2000
+      fallback:
+        provider: OpenAI
+        modelId: gpt-4.1-nano
+        generationDefaults:
+          temperature: 0.3
+          topP: 1.0
+          maxOutputTokens: 2000
     reads_state:
       - normalized_feedback
     writes_state:
@@ -357,9 +370,20 @@ Health endpoint: `GET /health`.
 
 ## Configuration
 
-Provider generation parameters and fallbacks live in `config/models.yaml`. Each
-agent selects its concrete `provider` and primary `model` in `config/agents.yaml`;
-there is no environment or provider-level primary model fallback.
+Provider defaults live in `config/models.yaml`. Each agent uses `model.primary`
+and optional `model.fallback` sections in `config/agents.yaml`, matching the
+LangChain stage model structure. Each supplied section requires `modelId` and
+accepts optional `provider` and `generationDefaults`.
+
+An omitted primary provider uses `models.yaml.default_provider`; a fallback
+inherits the primary provider unless it supplies its own. Generation overrides
+support `temperature`, `topP`, and `maxOutputTokens`, plus `presencePenalty` and
+`frequencyPenalty` for OpenAI. Other profile fields are accepted as metadata;
+they do not configure runtime safety or structured output.
+
+Omitting `model.fallback` keeps the configured provider fallback. Set
+`model.fallback: null` to disable it for one agent. Legacy scalar `provider` and
+`model` entries remain supported.
 
 Common environment variables:
 

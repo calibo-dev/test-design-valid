@@ -15,15 +15,15 @@ from latest_ai_development.config.settings import (
     get_agents_config,
 )
 from latest_ai_development.graph.state import State
-from latest_ai_development.llm.llm_factory import LLMFactory, get_fallback_llms
+from latest_ai_development.llm.llm_factory import LLMFactory
 from latest_ai_development.llm.model_attempt_logging import (
     LoggedModelFallbackMiddleware,
     ModelAttemptLoggingMiddleware,
     get_model_attempts,
 )
 from latest_ai_development.llm.model_settings import (
-    get_fallback_model_settings,
-    get_model_settings,
+    ModelSettings,
+    get_agent_model_settings,
 )
 from latest_ai_development.logging_utils import summarize_tools
 from latest_ai_development.tools.tool_registry import get_tools_for_node
@@ -115,15 +115,15 @@ def _build_state_updates(result: Any, agent_config: Mapping[str, Any]) -> dict[s
     }
 
 
-def _build_middleware(agent_id: str, provider: str, model: str) -> list[Any]:
-    primary_settings = get_model_settings(provider, model_name=model)
-    fallback_settings = get_fallback_model_settings(provider)
+def _build_middleware(
+    agent_id: str, primary_settings: ModelSettings, fallback_settings: list[ModelSettings]
+) -> list[Any]:
     primary_attempt, fallback_attempts = get_model_attempts(
         agent_id,
         primary_settings,
         fallback_settings,
     )
-    fallback_llms = get_fallback_llms(provider)
+    fallback_llms = [LLMFactory().create(settings) for settings in fallback_settings]
     if fallback_llms:
         return [
             LoggedModelFallbackMiddleware(
@@ -147,14 +147,9 @@ class AgentNodeBuilder:
         execution_mode: str = "async",
     ) -> Callable[[State], Any]:
         agent_config = _get_agent_config(agent_id)
-        primary_settings = get_model_settings(
-            agent_config.get("provider"),
-            model_name=agent_config.get("model"),
-        )
-        provider = primary_settings.provider
-        model = primary_settings.model
+        primary_settings, fallback_settings = get_agent_model_settings(agent_config)
         llm = LLMFactory().create(primary_settings)
-        middleware = _build_middleware(agent_id, provider, model)
+        middleware = _build_middleware(agent_id, primary_settings, fallback_settings)
         prompt = _load_prompt(str(agent_config["prompt"]))
         role = str(agent_config.get("role", "")).strip()
         system_prompt = f"Role: {role}\n\n{prompt}" if role else prompt

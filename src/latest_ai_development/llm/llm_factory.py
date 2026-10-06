@@ -76,8 +76,14 @@ class LLMFactory:
             return ChatOpenAI(
                 model=model_settings.model,
                 temperature=model_settings.temperature,
+                top_p=model_settings.top_p,
                 api_key=model_settings.extra.get("api_key"),
                 max_completion_tokens=model_settings.max_tokens,
+                **{
+                    key: model_settings.extra[key]
+                    for key in ("presence_penalty", "frequency_penalty")
+                    if key in model_settings.extra
+                },
             )
 
         if provider == "anthropicai":
@@ -92,6 +98,7 @@ class LLMFactory:
             return ChatAnthropic(
                 model_name=model_settings.model,
                 temperature=model_settings.temperature,
+                top_p=model_settings.top_p,
                 api_key=model_settings.extra.get("api_key"),
                 max_tokens_to_sample=model_settings.max_tokens,
                 timeout=None,
@@ -110,6 +117,7 @@ class LLMFactory:
             return ChatGoogleGenerativeAI(
                 model=model_settings.model,
                 temperature=model_settings.temperature,
+                top_p=model_settings.top_p,
                 api_key=model_settings.extra.get("api_key"),
                 max_tokens=model_settings.max_tokens,
             )
@@ -125,6 +133,8 @@ class LLMFactory:
 
             return ChatBedrockConverse(
                 model=model_settings.model,
+                temperature=model_settings.temperature,
+                top_p=model_settings.top_p,
                 api_key=model_settings.extra.get("api_key"),
                 max_tokens=model_settings.max_tokens,
                 region_name=model_settings.extra.get("region_name"),
@@ -157,6 +167,8 @@ class LLMFactory:
             return ChatOllama(
                 model=model_settings.model,
                 temperature=model_settings.temperature,
+                top_p=model_settings.top_p,
+                num_predict=model_settings.max_tokens,
                 base_url=model_settings.extra.get("base_url"),
             )
 
