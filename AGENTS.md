@@ -17,7 +17,13 @@ runtime infrastructure.
   complete `State`, `OutputState`, reducers, and defaults. Nodes return partial
   state updates only.
 - `src/latest_ai_development/config/models.yaml` owns provider generation defaults
-  and fallback configuration.
+  and fallback configuration. Agent entries use `model.primary` and optional
+  `model.fallback` sections with `provider`, required `modelId`, and optional
+  `generationDefaults` (`temperature`, `topP`, `maxOutputTokens`, and OpenAI
+  `presencePenalty`/`frequencyPenalty`). An omitted fallback uses provider
+  configuration; explicit `model.fallback: null` disables fallback for that agent.
+  An omitted primary provider resolves to `models.yaml.default_provider`; fallback
+  inherits the primary provider. Legacy scalar provider/model entries remain valid.
 - `src/latest_ai_development/config/tools.yaml` owns Python tool factories.
 - `src/latest_ai_development/config/mcp.yaml` owns MCP server transport settings.
 - `workflow.py` derives required request fields and public response fields from

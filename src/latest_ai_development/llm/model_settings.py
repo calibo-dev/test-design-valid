@@ -96,6 +96,7 @@ def get_model_settings(
     *,
     section: str = "primary",
     model_name: str | None = None,
+    generation_defaults: dict[str, Any] | None = None,
 ) -> ModelSettings:
     settings = get_settings()
     models_cfg = get_models_config()
@@ -124,7 +125,14 @@ def get_model_settings(
         source = "models.yaml defaults" if section == "primary" else "models.yaml fallback"
         raise ValueError(f"Model name for provider '{resolved_provider}' is missing from {source}")
 
+    if generation_defaults is not None and not isinstance(generation_defaults, dict):
+        raise ValueError("generationDefaults must be a mapping when provided")
+    defaults = generation_defaults or {}
     extra: dict[str, Any] = {}
+    for source, target in (("presencePenalty", "presence_penalty"),
+                           ("frequencyPenalty", "frequency_penalty")):
+        if source in defaults:
+            extra[target] = defaults[source]
 
     if resolved_provider == "openai":
         api_key = _resolve_required_api_key(
@@ -199,11 +207,49 @@ def get_model_settings(
     return ModelSettings(
         provider=resolved_provider,
         model=resolved_model_name,
-        temperature=float(provider_cfg.get("temperature", 0.3)),
-        top_p=float(provider_cfg.get("top_p", 1.0)),
-        max_tokens=int(provider_cfg.get("max_tokens", 2000)),
+        temperature=float(defaults.get("temperature", provider_cfg.get("temperature", 0.3))),
+        top_p=float(defaults.get("topP", provider_cfg.get("top_p", 1.0))),
+        max_tokens=int(defaults.get("maxOutputTokens", provider_cfg.get("max_tokens", 2000))),
         extra=extra,
     )
+
+
+def get_agent_model_settings(
+    agent_config: dict[str, Any],
+) -> tuple[ModelSettings, list[ModelSettings]]:
+    """Apply approved per-agent overrides over the configured provider defaults."""
+    model_config = agent_config.get("model")
+    if isinstance(model_config, dict):
+        primary_config = model_config.get("primary")
+        if not isinstance(primary_config, dict):
+            raise ValueError("Agent model.primary must be a mapping")
+        if (not isinstance(primary_config.get("modelId"), str)
+                or not primary_config["modelId"].strip()):
+            raise ValueError("Agent model.primary.modelId is required")
+    else:
+        # Existing starter agents use scalar provider/model settings.
+        primary_config = agent_config
+        model_config = agent_config
+    primary = get_model_settings(
+        primary_config.get("provider"),
+        model_name=primary_config.get("modelId", primary_config.get("model")),
+        generation_defaults=primary_config.get("generationDefaults"),
+    )
+    if "fallback" not in model_config:
+        return primary, get_fallback_model_settings(primary.provider)
+    fallback = model_config["fallback"]
+    if fallback is None:
+        return primary, []
+    if not isinstance(fallback, dict):
+        raise ValueError("Agent fallback must be a mapping or null")
+    fallback_model = fallback.get("modelId", fallback.get("model"))
+    if not isinstance(fallback_model, str) or not fallback_model.strip():
+        raise ValueError("Agent model.fallback.modelId is required")
+    return primary, [get_model_settings(
+        fallback.get("provider") or primary.provider,
+        model_name=fallback_model,
+        generation_defaults=fallback.get("generationDefaults"),
+    )]
 
 
 def get_fallback_model_settings(provider_name: str) -> list[ModelSettings]:

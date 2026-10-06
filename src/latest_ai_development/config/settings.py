@@ -189,6 +189,7 @@ def normalize_graph_config(config: dict[str, Any]) -> dict[str, Any]:
                 final_output_field = next(iter(output_schema))
 
     normalized = {key: value for key, value in config.items() if key != "graph"}
+    normalized.update(graph)
     normalized.update(
         {
             "graph_id": graph.get("graph_id"),
@@ -233,7 +234,13 @@ def normalize_graph_config(config: dict[str, Any]) -> dict[str, Any]:
                 },
             }
         runtime_node["execution_mode"] = node.get("execution_mode")
-        runtime_node["runtime_override"] = node.get("runtime_override") is True
+        metadata = node.get("metadata")
+        interaction = metadata.get("user_interaction") if isinstance(metadata, dict) else None
+        runtime_node["runtime_override"] = node.get("runtime_override") is True or (
+            isinstance(interaction, dict)
+            and bool(interaction.get("prompt_field"))
+            and bool(interaction.get("response_field"))
+        )
         runtime_node["metadata"] = (
             dict(node.get("metadata") or {})
             if isinstance(node.get("metadata"), dict)
