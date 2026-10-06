@@ -1,3 +1,8 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
 from latest_ai_development.config import validators
 from latest_ai_development.config.settings import get_graph_config, normalize_graph_config
 from latest_ai_development.graph.state import OUTPUT_FIELDS
@@ -153,6 +158,80 @@ def test_nested_agent_model_contract_validation(monkeypatch):
     agent["model"]["primary"].pop("modelId")
     with pytest.raises(ValueError, match="primary.modelId is required"):
         validators._validate_agents_config()
+
+
+@pytest.mark.parametrize("execution_mode", ["sync", "async"])
+@pytest.mark.parametrize("outcome", [
+    "primary_success", "fallback_success", "both_fail", "fallback_disabled",
+])
+def test_agent_node_executes_configured_fallback(monkeypatch, execution_mode, outcome):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from latest_ai_development.llm import model_settings
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    config = {
+        "role": "Responder", "prompt": "Return an answer.", "reads_state": [],
+        "writes_state": ["final_response"], "output_field": "final_response",
+        "model": {
+            "primary": {"modelId": "primary", "generationDefaults": {}},
+            "fallback": {"modelId": "fallback", "generationDefaults": {"temperature": 0.1}},
+        },
+    }
+    if outcome == "fallback_disabled":
+        config["model"]["fallback"] = None
+    monkeypatch.setattr(builder, "_get_agent_config", lambda _: config)
+    monkeypatch.setattr(builder, "get_tools_for_node", lambda _: [])
+    monkeypatch.setattr(model_settings, "get_models_config", lambda: {
+        "default_provider": "openai", "default_model": "primary",
+        "providers": {"openai": {"chat_model": "primary"}},
+    })
+    monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
+        openai_api_key="offline-placeholder", openai_api_key_secret=""))
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
+    created = []
+
+    def create_model(factory, settings):
+        created.append(settings)
+        return FakeListChatModel(responses=[settings.model])
+
+    monkeypatch.setattr(builder.LLMFactory, "create", create_model)
+    attempts = []
+    original_call = FakeListChatModel._call
+
+    def call(model, *args, **kwargs):
+        name = model.responses[0]
+        attempts.append(name)
+        if outcome in {"both_fail", "fallback_disabled"} or (
+            outcome == "fallback_success" and name == "primary"
+        ):
+            raise RuntimeError(f"{name} unavailable")
+        return original_call(model, *args, **kwargs)
+
+    monkeypatch.setattr(FakeListChatModel, "_call", call)
+    node = builder.AgentNodeBuilder.build(
+        node_id="Respond", agent_id="responder", execution_mode=execution_mode,
+    )
+    expected_models = [("openai", "primary")]
+    if outcome != "fallback_disabled":
+        expected_models.append(("openai", "fallback"))
+        assert created[1].temperature == 0.1
+    assert [(settings.provider, settings.model) for settings in created] == expected_models
+
+    def invoke():
+        return node({}) if execution_mode == "sync" else asyncio.run(node({}))
+
+    if outcome in {"both_fail", "fallback_disabled"}:
+        error = "fallback unavailable" if outcome == "both_fail" else "primary unavailable"
+        with pytest.raises(RuntimeError, match=error):
+            invoke()
+    else:
+        expected = "primary" if outcome == "primary_success" else "fallback"
+        assert invoke() == {"final_response": expected}
+    expected_attempts = ["primary"]
+    if outcome in {"fallback_success", "both_fail"}:
+        expected_attempts.append("fallback")
+    assert attempts == expected_attempts
 
 
 def test_normalization_preserves_checkpoint_settings_and_interaction_overrides():

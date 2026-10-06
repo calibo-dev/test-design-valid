@@ -11,6 +11,10 @@ agents:
         provider: openai
         modelId: gpt-4.1-mini
         generationDefaults: {}
+      fallback:
+        provider: openai
+        modelId: gpt-4.1-nano
+        generationDefaults: {}
     reads_state:
       - normalized_feedback
     writes_state:
@@ -35,6 +39,10 @@ agents:
         provider: openai
         modelId: gpt-4.1-mini
         generationDefaults: {}
+      fallback:
+        provider: openai
+        modelId: gpt-4.1-nano
+        generationDefaults: {}
     reads_state:
       - normalized_feedback
       - sentiment_reason
@@ -54,6 +62,10 @@ agents:
       primary:
         provider: openai
         modelId: gpt-4.1-mini
+        generationDefaults: {}
+      fallback:
+        provider: openai
+        modelId: gpt-4.1-nano
         generationDefaults: {}
     reads_state:
       - normalized_feedback
@@ -76,6 +88,10 @@ agents:
         provider: openai
         modelId: gpt-4.1-mini
         generationDefaults: {}
+      fallback:
+        provider: openai
+        modelId: gpt-4.1-nano
+        generationDefaults: {}
     reads_state:
       - normalized_feedback
       - sentiment_reason
@@ -97,6 +113,10 @@ agents:
       primary:
         provider: openai
         modelId: gpt-4.1-mini
+        generationDefaults: {}
+      fallback:
+        provider: openai
+        modelId: gpt-4.1-nano
         generationDefaults: {}
     reads_state:
       - normalized_feedback
