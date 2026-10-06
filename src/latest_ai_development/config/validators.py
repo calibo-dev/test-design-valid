@@ -394,6 +394,12 @@ def _validate_graph_config() -> None:
                     agents[agent_id].get(field_name, []),
                     field_name=f"Agent '{agent_id}' {field_name}",
                 )
+                interaction = (node_config.get("metadata") or {}).get("user_interaction")
+                if (field_name == "writes_state" and runtime_override
+                        and isinstance(interaction, Mapping)):
+                    response_field = interaction.get("response_field")
+                    if isinstance(response_field, str) and response_field not in agent_values:
+                        agent_values.append(response_field)
                 if node_values != agent_values:
                     raise ValueError(
                         f"Agent node '{node_id}' {field_name} must match agent "

@@ -153,3 +153,62 @@ def test_nested_agent_model_contract_validation(monkeypatch):
     agent["model"]["primary"].pop("modelId")
     with pytest.raises(ValueError, match="primary.modelId is required"):
         validators._validate_agents_config()
+
+
+def test_normalization_preserves_checkpoint_settings_and_interaction_overrides():
+    graph = {
+        "entry_node": "Ask", "final_output_field": "final_response",
+        "persistence": {"enabled": True, "backend": "memory"},
+        "execution": {"resume_enabled": True},
+        "runtime_context": {"defaults": {"region": "Europe"}},
+        "nodes": [{"node_id": "Ask", "node_type": "agent", "agent_name": "asker",
+                   "metadata": {"user_interaction": {
+                       "kind": "approval", "prompt_field": "clarification_question",
+                       "response_field": "human_decision"}}}],
+    }
+    normalized = normalize_graph_config({"graph": graph})
+    for key in ("persistence", "execution", "runtime_context"):
+        assert normalized[key] == graph[key]
+    assert normalized["nodes"]["Ask"]["runtime_override"] is True
+
+
+def test_interaction_wrapper_may_write_the_human_response(monkeypatch):
+    def ask(state):
+        return {"final_response": state["user_input"], "human_decision": "approve"}
+
+    graph = normalize_graph_config({"graph": {
+        "entry_node": "Ask", "end_nodes": ["Ask"], "final_output_field": "final_response",
+        "nodes": [{"node_id": "Ask", "node_type": "agent", "agent_name": "asker",
+                   "reads_state": ["user_input"],
+                   "writes_state": ["final_response", "human_decision"],
+                   "metadata": {"user_interaction": {
+                       "kind": "approval", "prompt_field": "final_response",
+                       "response_field": "human_decision"}}}],
+        "edges": [], "conditional_edges": [],
+    }})
+    monkeypatch.setattr(validators, "get_graph_config", lambda: graph)
+    monkeypatch.setattr(validators, "get_agents_config", lambda: {"agents": {
+        "asker": {"reads_state": ["user_input"], "writes_state": ["final_response"]}}})
+    monkeypatch.setattr(validators, "NODE_REGISTRY", {"Ask": ask})
+    monkeypatch.setattr(validators, "ROUTER_REGISTRY", {})
+    validators._validate_graph_config()
+
+
+def test_graph_invocation_preserves_internal_initial_state(monkeypatch):
+    import asyncio
+
+    from latest_ai_development.graph import graph_builder
+
+    def respond(state):
+        return {"final_response": str(state["urgency_score"])}
+
+    monkeypatch.setattr(graph_builder, "get_graph_config", lambda: {
+        "entry_point": "Respond", "final_output_field": "final_response",
+        "nodes": {"Respond": {"type": "deterministic"}},
+        "edges": [{"from": "Respond", "to": "END"}],
+        "conditional_edges": [],
+    })
+    monkeypatch.setattr(graph_builder, "NODE_REGISTRY", {"Respond": respond})
+    graph = graph_builder.GraphBuilder.build()
+    result = asyncio.run(graph.ainvoke({"user_input": "hello", "urgency_score": 0}))
+    assert result["final_response"] == "0"
