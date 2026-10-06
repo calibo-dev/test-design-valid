@@ -9,6 +9,120 @@ from latest_ai_development.graph.state import OUTPUT_FIELDS
 from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
 
 
+@pytest.fixture
+def isolated_state(monkeypatch):
+    """Runtime unit cases must not depend on the workflow currently generated."""
+    from typing_extensions import TypedDict
+
+    from latest_ai_development.graph import graph_builder
+
+    class TestInput(TypedDict):
+        user_input: str
+
+    class TestState(TestInput, total=False):
+        normalized_feedback: str
+        final_response: str
+        human_decision: str
+        urgency_score: int
+
+    class TestOutput(TypedDict):
+        final_response: str
+
+    monkeypatch.setattr(validators, "InputState", TestInput)
+    monkeypatch.setattr(validators, "State", TestState)
+    monkeypatch.setattr(validators, "OutputState", TestOutput)
+    monkeypatch.setattr(graph_builder, "State", TestState)
+    monkeypatch.setattr(graph_builder, "OutputState", TestOutput)
+
+
+@pytest.mark.parametrize('value,label', [(True, 'True'), (False, 'False')])
+def test_boolean_state_router_preserves_declared_labels(value, label):
+    from latest_ai_development.graph.graph_builder import GraphBuilder
+    router = GraphBuilder._build_state_router(
+        'Classify', 'clarification_needed', {'True': 'Ask', 'False': 'Respond'}, None,
+    )
+    assert router({'clarification_needed': value}) == label
+    with pytest.raises(ValueError, match='unsupported routing value'):
+        router({'clarification_needed': 'clarification_needed_' + label.lower()})
+
+
+def test_state_router_does_not_guess_boolean_aliases():
+    from latest_ai_development.graph.graph_builder import GraphBuilder
+    router = GraphBuilder._build_state_router(
+        'Classify', 'clarification_needed',
+        {'clarification_needed_true': 'Ask', 'clarification_needed_false': 'Respond'}, None,
+    )
+    for value in (True, False):
+        with pytest.raises(ValueError, match='unsupported routing value'):
+            router({'clarification_needed': value})
+
+
+@pytest.mark.parametrize("json_schema", [False, True])
+@pytest.mark.parametrize("execution_mode", ["sync", "async"])
+@pytest.mark.parametrize("status,sql,error", [
+    ("valid_query", "SELECT NAME FROM ak_country", None),
+    ("out_of_scope", None, "Requested data is unavailable."),
+    ("failed", None, "Metadata retrieval failed."),
+])
+def test_agent_optional_outputs_preserve_actual_outcome(
+    monkeypatch, json_schema, execution_mode, status, sql, error,
+):
+    from pydantic import ValidationError
+
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    properties = {"status": {"type": "string", "required": True},
+                  "sql": {"type": "string", "required": False},
+                  "error": {"type": "string", "required": False}}
+    schema = ({"type": "object", "properties": {
+        name: {"type": spec["type"]} for name, spec in properties.items()
+    }, "required": ["status"]} if json_schema else properties)
+    config = {"role": "SQL generator", "prompt": "Return actual outcomes only.",
+              "reads_state": [], "output_mapping": {
+                  "status": "status", "sql": "sql", "error": "error"},
+              "output_schema": schema}
+    monkeypatch.setattr(builder, "_get_agent_config", lambda _: config)
+    monkeypatch.setattr(builder, "get_agent_model_settings", lambda _: (None, []))
+    monkeypatch.setattr(builder.LLMFactory, "create", lambda *_: object())
+    monkeypatch.setattr(builder, "_build_middleware", lambda *_: [])
+    monkeypatch.setattr(builder, "get_tools_for_node", lambda _: [])
+    monkeypatch.setattr(builder, "get_type_hints", lambda *_, **__: {
+        "status": str, "sql": str, "error": str})
+
+    def create_agent(**kwargs):
+        response = kwargs["response_format"]
+        result = {"structured_response": response(status=status, sql=sql, error=error)}
+        assert set(response.model_json_schema()["required"]) == {"status", "sql", "error"}
+        with pytest.raises(ValidationError):
+            response(status=None, sql=sql, error=error)
+
+        async def ainvoke(_):
+            return result
+
+        return SimpleNamespace(invoke=lambda _: result, ainvoke=ainvoke)
+
+    monkeypatch.setattr(builder, "create_agent", create_agent)
+    node = builder.AgentNodeBuilder.build(
+        node_id="GenerateSQL", agent_id="generator", execution_mode=execution_mode)
+    updates = node({}) if execution_mode == "sync" else asyncio.run(node({}))
+    expected = {"status": status}
+    if sql is not None:
+        expected["sql"] = sql
+    if error is not None:
+        expected["error"] = error
+    assert updates == expected
+    assert builder._build_state_updates({"structured_response": expected}, config) == expected
+    with pytest.raises(ValueError, match="missing configured fields"):
+        builder._build_state_updates({"structured_response": {}}, config)
+
+
+def test_agent_outputs_without_schema_remain_required():
+    from latest_ai_development.nodes import agent_node_builder as builder
+    config = {"output_mapping": {"sql": "sql"}}
+    with pytest.raises(ValueError, match="missing configured fields"):
+        builder._build_state_updates({"structured_response": {}}, config)
+
+
 def test_langgraph_template_exposes_runtime_contract():
     workflow = LatestAiDevelopmentWorkflow()
     assert set(workflow.required_inputs()).issubset(workflow.input_fields())
@@ -69,7 +183,7 @@ def test_normalize_graph_config_infers_final_output_field_from_single_output_sch
     assert graph_config["final_output_field"] == "final_response"
 
 
-def test_agent_config_allows_autonomous_agent_without_reads_state(monkeypatch):
+def test_agent_config_allows_autonomous_agent_without_reads_state(monkeypatch, isolated_state):
     monkeypatch.setattr(
         validators,
         "get_agents_config",
@@ -140,7 +254,7 @@ def test_agent_model_profile_overrides_and_fallback(monkeypatch):
     assert configured_fallbacks[0].model == "configured-fallback"
 
 
-def test_nested_agent_model_contract_validation(monkeypatch):
+def test_nested_agent_model_contract_validation(monkeypatch, isolated_state):
     import pytest
 
     agent = {"role": "Responder", "prompt": "Respond.", "reads_state": [],
@@ -251,7 +365,7 @@ def test_normalization_preserves_checkpoint_settings_and_interaction_overrides()
     assert normalized["nodes"]["Ask"]["runtime_override"] is True
 
 
-def test_interaction_wrapper_may_write_the_human_response(monkeypatch):
+def test_interaction_wrapper_may_write_the_human_response(monkeypatch, isolated_state):
     def ask(state):
         return {"final_response": state["user_input"], "human_decision": "approve"}
 
@@ -273,7 +387,7 @@ def test_interaction_wrapper_may_write_the_human_response(monkeypatch):
     validators._validate_graph_config()
 
 
-def test_graph_invocation_preserves_internal_initial_state(monkeypatch):
+def test_graph_invocation_preserves_internal_initial_state(monkeypatch, isolated_state):
     import asyncio
 
     from latest_ai_development.graph import graph_builder
@@ -291,3 +405,75 @@ def test_graph_invocation_preserves_internal_initial_state(monkeypatch):
     graph = graph_builder.GraphBuilder.build()
     result = asyncio.run(graph.ainvoke({"user_input": "hello", "urgency_score": 0}))
     assert result["final_response"] == "0"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_structured_outputs_preserve_nested_required_fields(legacy):
+    from pydantic import ValidationError
+
+    from latest_ai_development.nodes.agent_node_builder import _build_response_format
+
+    properties = {
+        "countries": {"type": "array", "items": {
+            "type": "object", "properties": {"name": {"type": "string"}},
+            "required": ["name"], "additionalProperties": False}},
+        "sales": {"type": "object", "properties": {
+            "rows": {"type": "array", "items": {"type": "object"}},
+            "freshness": {"type": "string", "enum": ["current", "stale"]}},
+            "required": ["rows", "freshness"]},
+    }
+    schema = ({key: {**value, "required": True} for key, value in properties.items()}
+              if legacy else {"properties": properties, "required": list(properties)})
+    # A legacy binding's required flag belongs to the binding, not the object shape.
+    if legacy:
+        schema["sales"]["required"] = properties["sales"]["required"]
+    model = _build_response_format("Reference", {
+        "output_mapping": {"geography": "countries", "analysis": "sales"},
+        "output_schema": schema,
+    })
+    good = {"geography": [{"name": "India"}],
+            "analysis": {"rows": [], "freshness": "current"}}
+    assert model.model_validate(good).model_dump() == good
+    for invalid in ({**good, "geography": [{}]},
+                    {**good, "analysis": {"invented": "value"}},
+                    {**good, "analysis": {"rows": [], "freshness": "invented"}}):
+        with pytest.raises(ValidationError):
+            model.model_validate(invalid)
+
+
+def test_structured_output_preserves_nullable_values_and_constraints():
+    from pydantic import ValidationError
+
+    from latest_ai_development.nodes.agent_node_builder import _build_response_format
+
+    model = _build_response_format("Measured", {
+        "output_mapping": {"result": "measurement"},
+        "output_schema": {"properties": {"measurement": {
+            "type": "object", "properties": {
+                "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                "status": {"type": "string", "enum": ["ok"], "nullable": True}},
+            "required": ["confidence", "status"]}}, "required": ["measurement"]},
+    })
+    assert model.model_validate({"result": {"confidence": None, "status": None}}).model_dump() == {
+        "result": {"confidence": None, "status": None}}
+    with pytest.raises(ValidationError):
+        model.model_validate({"result": {"confidence": 1.1, "status": "ok"}})
+
+
+def test_agent_response_format_strips_typed_dict_presence_markers(monkeypatch):
+    from typing import Any, NotRequired, Required
+
+    from typing_extensions import TypedDict
+
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    class GeneratedState(TypedDict):
+        geography: Required[list[dict[str, Any]]]
+        analysis: NotRequired[dict[str, Any]]
+
+    monkeypatch.setattr(builder, "State", GeneratedState)
+    model = builder._build_response_format("Reference", {
+        "output_mapping": {"countries": "geography", "sales": "analysis"},
+    })
+    assert model.model_validate({"countries": [{"name": "India"}], "sales": {}}).model_dump() == {
+        "countries": [{"name": "India"}], "sales": {}}

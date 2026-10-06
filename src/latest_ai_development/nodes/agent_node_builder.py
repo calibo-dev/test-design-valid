@@ -3,12 +3,15 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
+from functools import reduce
+from operator import or_
 from pathlib import Path
-from typing import Any, cast, get_type_hints
+from types import GenericAlias
+from typing import Annotated, Any, Literal, cast, get_type_hints
 
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from latest_ai_development.config.settings import (
     BASE_DIR,
@@ -73,6 +76,63 @@ def _extract_content(result: Any) -> Any:
     return getattr(result, "content", result)
 
 
+def _optional_output_fields(agent_config: Mapping[str, Any]) -> set[str]:
+    schema = agent_config.get("output_schema") or {}
+    properties = schema.get("properties", schema)
+    required = schema.get("required", [])
+    return {
+        str(output_field)
+        for output_field, state_field in (agent_config.get("output_mapping") or {}).items()
+        if isinstance(properties.get(state_field), Mapping)
+        and properties[state_field].get("required", state_field in required
+                                       if "properties" in schema else True) is False
+    }
+
+
+def _output_type(spec: Mapping[str, Any], name: str, fallback: Any = Any) -> Any:
+    """Preserve declared nested output shapes instead of reducing them to dict/Any."""
+    alternatives = spec.get("anyOf") or spec.get("oneOf")
+    if alternatives:
+        return reduce(or_, (_output_type(item, f"{name}{index}", fallback)
+                            for index, item in enumerate(alternatives)))
+    kind = spec.get("type")
+    if isinstance(kind, list):
+        return reduce(or_, (_output_type({**spec, "type": item}, name, fallback)
+                            for item in kind))
+    if kind == "null" and not spec.get("enum"):
+        return type(None)
+    result: Any = {"string": str, "integer": int, "number": float,
+                   "boolean": bool, "null": type(None)}.get(str(kind), fallback)
+    if spec.get("enum"):
+        result = Literal[tuple(spec["enum"])]
+    elif kind == "array":
+        result = GenericAlias(list, _output_type(spec.get("items") or {}, name + "Item"))
+    elif kind == "object" and spec.get("properties"):
+        required = spec.get("required") or []
+        if not isinstance(required, list):
+            required = []
+        fields: dict[str, Any] = {}
+        for key, child in spec["properties"].items():
+            fields[key] = (_output_type(child, name + key.title()),
+                           ... if key in required else child.get("default", None))
+        result = create_model(name, __config__=ConfigDict(
+            extra="forbid" if spec.get("additionalProperties") is False else "allow",
+        ), **fields)
+    elif kind == "object":
+        result = dict[str, Any]
+    constraints = {target: spec[source] for source, target in (
+        ("minimum", "ge"), ("maximum", "le"), ("exclusiveMinimum", "gt"),
+        ("exclusiveMaximum", "lt"), ("minLength", "min_length"),
+        ("maxLength", "max_length"), ("minItems", "min_length"),
+        ("maxItems", "max_length"), ("pattern", "pattern"),
+    ) if source in spec}
+    if spec.get("description"):
+        constraints["description"] = spec["description"]
+    if constraints:
+        result = Annotated[result, Field(**constraints)]
+    return result | None if spec.get("nullable") is True else result
+
+
 def _build_response_format(
     agent_id: str, agent_config: Mapping[str, Any]
 ) -> type[BaseModel] | None:
@@ -81,9 +141,23 @@ def _build_response_format(
         return None
     if not isinstance(output_mapping, Mapping):
         raise ValueError("Agent output_mapping must be a mapping")
-    state_types = get_type_hints(State, include_extras=True)
+    # Required/NotRequired describe TypedDict key presence, not Pydantic value types.
+    state_types = get_type_hints(State)
+    optional = _optional_output_fields(agent_config)
+    schema = agent_config.get("output_schema") or {}
+    properties = schema.get("properties", schema)
+    output_types = {
+        output_field: _output_type(properties.get(state_field) or {},
+                                   re.sub(r"\W", "", agent_id + output_field.title()),
+                                   state_types.get(str(state_field), str))
+        for output_field, state_field in output_mapping.items()
+    }
     fields: dict[str, Any] = {
-        str(output_field): (state_types.get(str(state_field), str), ...)
+        str(output_field): (
+            output_types[output_field] | None
+            if output_field in optional else output_types[output_field],
+            ...,
+        )
         for output_field, state_field in output_mapping.items()
     }
     name_parts = re.findall(r"[A-Za-z0-9]+", agent_id)
@@ -106,12 +180,16 @@ def _build_state_updates(result: Any, agent_config: Mapping[str, Any]) -> dict[s
         structured_content = structured_content.model_dump()
     if not isinstance(structured_content, Mapping):
         raise ValueError("Agent did not return its configured structured response")
-    missing_fields = [field for field in output_mapping if field not in structured_content]
+    optional = _optional_output_fields(agent_config)
+    missing_fields = [field for field in output_mapping
+                      if field not in structured_content and field not in optional]
     if missing_fields:
         raise ValueError(f"Agent output is missing configured fields: {missing_fields}")
     return {
         str(state_field): structured_content[output_field]
         for output_field, state_field in output_mapping.items()
+        if output_field in structured_content
+        and not (output_field in optional and structured_content[output_field] is None)
     }
 
 
