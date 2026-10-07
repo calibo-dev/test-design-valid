@@ -67,6 +67,12 @@ create another node-builder class for standard LLM agents.
 Use `output_field` for a single text result. Use `output_mapping` when a generated
 Pydantic response schema must populate multiple state fields, including fields
 consumed by conditional routing. Do not parse model-generated JSON manually.
+Preserve the design's `output_schema` alongside the mapping. Required outputs,
+especially routing status, must always be present. Optional branch-specific
+outputs use nullable structured-response fields; null or missing optional values
+are omitted from the partial state update. Consumers must check the current
+status before reading them because cumulative state can retain an earlier value.
+Use `output_mapping` even for a single optional text output.
 
 ## Deterministic Nodes
 
