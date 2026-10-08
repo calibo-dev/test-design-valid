@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,10 @@ class Settings(BaseSettings):
         return CONFIG_DIR / "tools.yaml"
 
     @property
+    def connections_config_path(self) -> Path:
+        return CONFIG_DIR / "connection.yml"
+
+    @property
     def mcp_config_path(self) -> Path:
         return CONFIG_DIR / "mcp.yaml"
 
@@ -199,6 +204,10 @@ def normalize_graph_config(config: dict[str, Any]) -> dict[str, Any]:
             "final_output_field": final_output_field,
         }
     )
+
+    for field_name in ("persistence", "execution", "loops"):
+        if field_name in graph:
+            normalized[field_name] = graph[field_name]
 
     nodes: dict[str, dict[str, Any]] = {}
     for node in graph.get("nodes", []):
@@ -327,3 +336,38 @@ def get_tools_config() -> dict[str, Any]:
 @lru_cache
 def get_mcp_config() -> dict[str, Any]:
     return load_yaml_file(get_settings().mcp_config_path)
+
+
+@lru_cache
+def get_connections_config() -> dict[str, Any]:
+    return load_yaml_file(get_settings().connections_config_path)
+
+
+def resolve_tool_config(tool_name: str, tool_config: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve a named connection without changing the tool factory interface.
+
+    Resolution does not open a connection or fetch credentials. Connector-specific
+    secrets and lifecycle code are generated separately by the owning skill.
+    """
+    resolved = dict(tool_config)
+    if "connection_name" not in resolved:
+        return resolved
+    name = resolved["connection_name"]
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"Tool '{tool_name}' connection_name must be a non-empty string")
+    if "connector" in resolved or "configuration" in resolved:
+        raise ValueError(
+            f"Tool '{tool_name}' must move connector/configuration to connection.yml "
+            "when using connection_name"
+        )
+    connections = get_connections_config().get("connections")
+    connection = connections.get(name) if isinstance(connections, Mapping) else None
+    if not isinstance(connection, Mapping):
+        raise ValueError(f"Tool '{tool_name}' references undefined connection '{name}'")
+    if not isinstance(connection.get("connector"), Mapping) or not isinstance(
+        connection.get("configuration"), Mapping
+    ):
+        raise ValueError(f"Connection '{name}' requires connector and configuration mappings")
+    resolved["connector"] = dict(connection["connector"])
+    resolved["configuration"] = dict(connection["configuration"])
+    return resolved

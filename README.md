@@ -10,8 +10,10 @@ The template separates workflow configuration from stable runtime code:
 
 - `config/agents.yaml` defines agent roles, prompts, concrete providers and model
   names, state access, outputs, and tool/MCP assignments.
-- `config/tools.yaml` defines tools and maps each connector type to a shared
-  Python factory.
+- `config/tools.yaml` defines tool behavior, factory references and connection names.
+- `config/connection.yml` defines named non-secret connector settings.
+- `config/settings.py` resolves named connections without loading connector dependencies.
+- The owning connector skill generates `tools/connection.py` only when required.
 - `config/mcp.yaml` defines MCP server transports and connection metadata.
 - `config/graph_config.yaml` defines nodes, entry/end nodes, direct edges,
   conditional routes, tracing, and the final output field.
@@ -87,35 +89,45 @@ agents:
     mcp_servers: []
 ```
 
-Tool-backed agents list configured tool names in `tools`. Tools using the same
-connector may share one factory module; the registry passes that factory the
-tool's exact name and complete YAML definition:
+Tool-backed agents list configured tool names in `tools`. Separate connection
+settings from tool behavior:
 
 ```yaml
-tools:
-  Country Data Tool:
-    factory: latest_ai_development.tools.snowflake_connector:create_tool
-    description: Read-only country reference lookup.
-    purpose: Retrieve country and geographic reference data.
-    connector:
-      category: RDBMS
-      type: SNOWFLAKE
+# config/connection.yml
+connections:
+  country_connection:
+    connector: {category: RDBMS, type: SNOWFLAKE}
     configuration:
       account: example-account
       warehouse: example-warehouse
       database: example-database
       schema: example-schema
       user: example-service-user
-      role: example-read-role
-      host: example-account.snowflakecomputing.com
+
+# config/tools.yaml
+tools:
+  Country Data Tool:
+    factory: latest_ai_development.tools.snowflake_connector:create_tool
+    connection_name: country_connection
+    description: Country reference lookup.
+    purpose: Retrieve country metadata and query results.
 ```
 
-The generic registry imports the factory lazily and injects `tool_name` and
-`tool_config` when the factory accepts them. It then caches the resulting tool.
-This permits one generated connector module to serve every tool of that connector
-type while preserving separate tool identities, configuration, descriptions, and
-guidelines. Non-secret connection metadata may remain in YAML; credentials such
-as PATs stay in environment variables and the configured secrets manager.
+The registry resolves `connection_name` and passes the tool factory its exact
+`tool_name` and resolved `tool_config` using the existing factory signature.
+Multiple tools can reference the same connection while retaining their own
+purpose and guidelines. Startup rejects missing references and mixed inline/named
+settings. Existing tools without `connection_name` retain their factory behavior.
+Migrate older entries containing both `connection_name` and inline settings by
+moving `connector` and `configuration` to the named connection.
+
+Generic named-connection resolution lives in `config/settings.py`. The base template
+has no `tools/connection.py`. When an approved workflow assigns a connector, its
+owning skill generates the connector-specific connection module and tool module
+from assets, updates the named connection and factory mappings, and adds its
+runtime dependencies, environment examples and documentation. Tool-free workflows
+need no connection module. Credentials remain in environment variables or the
+configured secrets manager, never in either YAML file.
 
 MCP servers are declared separately in `config/mcp.yaml`:
 

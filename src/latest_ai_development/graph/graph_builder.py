@@ -197,6 +197,8 @@ class GraphBuilder:
         workflow = StateGraph(
             State,
             context_schema=RuntimeContext,
+            # Workflow validates public InputState before adding internal defaults.
+            # Preserve that complete initial state when entering the graph.
             input_schema=State,
             output_schema=OutputState,
         )
