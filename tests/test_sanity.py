@@ -1,5 +1,5 @@
-from latest_ai_development.config.settings import get_graph_config, normalize_graph_config
 from latest_ai_development.config import validators
+from latest_ai_development.config.settings import get_graph_config, normalize_graph_config
 from latest_ai_development.graph.state import OUTPUT_FIELDS
 from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
 

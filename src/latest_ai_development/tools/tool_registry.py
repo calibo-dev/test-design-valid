@@ -9,8 +9,8 @@ from latest_ai_development.config.settings import (
     get_agents_config,
     get_graph_config,
     get_tools_config,
+    resolve_tool_config,
 )
-from latest_ai_development.tools.connection import resolve_tool_config
 
 REGISTERED_TOOLS: dict[str, Any] = {}
 

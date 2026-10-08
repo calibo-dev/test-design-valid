@@ -11,7 +11,7 @@ from langgraph.runtime import Runtime
 
 from latest_ai_development.config.settings import get_graph_config
 from latest_ai_development.graph.context import RuntimeContext
-from latest_ai_development.graph.state import InputState, OutputState, State
+from latest_ai_development.graph.state import OutputState, State
 from latest_ai_development.logging_utils import summarize_state_delta, summarize_state_keys
 from latest_ai_development.nodes.agent_node_builder import AgentNodeBuilder
 from latest_ai_development.nodes.workflow_nodes import NODE_REGISTRY, ROUTER_REGISTRY
@@ -197,7 +197,9 @@ class GraphBuilder:
         workflow = StateGraph(
             State,
             context_schema=RuntimeContext,
-            input_schema=InputState,
+            # Workflow validates public InputState before adding internal defaults.
+            # Preserve that complete initial state when entering the graph.
+            input_schema=State,
             output_schema=OutputState,
         )
         for node_id, node_config in nodes.items():

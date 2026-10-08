@@ -12,7 +12,8 @@ The template separates workflow configuration from stable runtime code:
   names, state access, outputs, and tool/MCP assignments.
 - `config/tools.yaml` defines tool behavior, factory references and connection names.
 - `config/connection.yml` defines named non-secret connector settings.
-- `tools/connection.py` resolves connections and hosts generated connection functions.
+- `config/settings.py` resolves named connections without loading connector dependencies.
+- The owning connector skill generates `tools/connection.py` only when required.
 - `config/mcp.yaml` defines MCP server transports and connection metadata.
 - `config/graph_config.yaml` defines nodes, entry/end nodes, direct edges,
   conditional routes, tracing, and the final output field.
@@ -107,13 +108,13 @@ settings. Existing tools without `connection_name` retain their factory behavior
 Migrate older entries containing both `connection_name` and inline settings by
 moving `connector` and `configuration` to the named connection.
 
-`tools/connection.py` owns config resolution. The coding agent's connector skill
-must add connector-specific secret resolution, connection creation/reuse and
-closing there; tool schemas, metadata retrieval and query execution belong in
-the generated tool module. Preserve `resolve_tool_config` when adding connection
-functions. The base template opens no external connections and installs no
-connector-specific dependencies. Credentials remain in environment variables
-or the configured secrets manager, never in either YAML file.
+Generic named-connection resolution lives in `config/settings.py`. The base template
+has no `tools/connection.py`. When an approved workflow assigns a connector, its
+owning skill generates the connector-specific connection module and tool module
+from assets, updates the named connection and factory mappings, and adds its
+runtime dependencies, environment examples and documentation. Tool-free workflows
+need no connection module. Credentials remain in environment variables or the
+configured secrets manager, never in either YAML file.
 
 MCP servers are declared separately in `config/mcp.yaml`:
 

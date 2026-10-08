@@ -17,11 +17,11 @@ from latest_ai_development.config.settings import (
     get_settings,
     get_tools_config,
     normalize_provider_name,
+    resolve_tool_config,
 )
 from latest_ai_development.graph.state import InputState, OutputState, State
 from latest_ai_development.llm.model_settings import get_model_settings
 from latest_ai_development.nodes.workflow_nodes import NODE_REGISTRY, ROUTER_REGISTRY
-from latest_ai_development.tools.connection import resolve_tool_config
 
 
 def _validate_provider_model_section(
@@ -385,6 +385,26 @@ def _validate_graph_config() -> None:
                     agents[agent_id].get(field_name, []),
                     field_name=f"Agent '{agent_id}' {field_name}",
                 )
+                interaction = (node_config.get("metadata") or {}).get("user_interaction")
+                if field_name == "writes_state" and isinstance(interaction, Mapping):
+                    if interaction.get("prompt_field") not in agent_values:
+                        raise ValueError(
+                            f"Agent node '{node_id}' interaction prompt_field "
+                            "must be an agent output"
+                        )
+                    response_field = interaction.get("response_field")
+                    if (not isinstance(response_field, str)
+                            or response_field not in State.__annotations__):
+                        raise ValueError(
+                            f"Agent node '{node_id}' interaction requires a state response_field"
+                        )
+                    if node_id not in NODE_REGISTRY:
+                        raise ValueError(
+                            f"Agent node '{node_id}' interaction requires a registered wrapper"
+                        )
+                    runtime_override_node_ids.add(str(node_id))
+                    if response_field not in agent_values:
+                        agent_values.append(response_field)
                 if node_values != agent_values:
                     raise ValueError(
                         f"Agent node '{node_id}' {field_name} must match agent "

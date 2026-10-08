@@ -20,8 +20,9 @@ runtime infrastructure.
   and fallback configuration.
 - `src/latest_ai_development/config/tools.yaml` owns tool factories and behavior.
 - `src/latest_ai_development/config/connection.yml` owns named connection settings.
-- `src/latest_ai_development/tools/connection.py` owns connection resolution and
-  generated connector-specific secret, connection and lifecycle functions.
+- `src/latest_ai_development/config/settings.py` owns generic named-connection resolution.
+- `src/latest_ai_development/tools/connection.py` is absent from the base template;
+  the owning connector skill generates its secret, connection and lifecycle functions.
 - `src/latest_ai_development/config/mcp.yaml` owns MCP server transport settings.
 - `workflow.py` derives required request fields and public response fields from
   `InputState` and `OutputState`; `/ask` accepts those fields dynamically.
@@ -127,8 +128,9 @@ or feature flags. Keep credentials in environment variables or the secrets
 manager. Put connector metadata and non-secret configuration in `connection.yml`;
 reference it with `connection_name` in `tools.yaml`. Do not duplicate connection
 settings in tools or override resolved `tool_config` through `factory_kwargs`.
-Generated connection helpers must preserve `resolve_tool_config`; keep tool input
-schemas, metadata retrieval and query execution in the generated tool module.
+Generic `resolve_tool_config` stays in `config/settings.py`; generated connection
+helpers contain connector-specific code only. Keep tool input schemas, metadata
+retrieval and query execution in the generated tool module.
 Optional description, tags, and usage/non-usage guidelines
 should describe the generated tool without changing runtime wiring.
 

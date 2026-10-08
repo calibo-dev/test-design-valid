@@ -4,7 +4,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast, get_type_hints
+from typing import Any, NotRequired, Required, cast, get_args, get_origin, get_type_hints
 
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
@@ -82,10 +82,13 @@ def _build_response_format(
     if not isinstance(output_mapping, Mapping):
         raise ValueError("Agent output_mapping must be a mapping")
     state_types = get_type_hints(State, include_extras=True)
-    fields: dict[str, Any] = {
-        str(output_field): (state_types.get(str(state_field), str), ...)
-        for output_field, state_field in output_mapping.items()
-    }
+    fields: dict[str, Any] = {}
+    for output_field, state_field in output_mapping.items():
+        value_type = state_types.get(str(state_field), str)
+        # TypedDict key presence is separate from the structured value's type.
+        if get_origin(value_type) in (Required, NotRequired):
+            value_type = get_args(value_type)[0]
+        fields[str(output_field)] = (value_type, ...)
     name_parts = re.findall(r"[A-Za-z0-9]+", agent_id)
     schema_name = "".join(part[:1].upper() + part[1:] for part in name_parts)
     if not schema_name or schema_name[0].isdigit():
