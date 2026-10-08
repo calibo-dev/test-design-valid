@@ -17,7 +17,13 @@ runtime infrastructure.
   complete `State`, `OutputState`, reducers, and defaults. Nodes return partial
   state updates only.
 - `src/latest_ai_development/config/models.yaml` owns provider generation defaults
-  and fallback configuration.
+  and fallback configuration. Agent entries use `model.primary` and optional
+  `model.fallback` sections with `provider`, required `modelId`, and optional
+  `generationDefaults` (`temperature`, `topP`, `maxOutputTokens`, and OpenAI
+  `presencePenalty`/`frequencyPenalty`). An omitted fallback uses provider
+  configuration; explicit `model.fallback: null` disables fallback for that agent.
+  An omitted primary provider resolves to `models.yaml.default_provider`; fallback
+  inherits the primary provider. Legacy scalar provider/model entries remain valid.
 - `src/latest_ai_development/config/tools.yaml` owns tool factories and behavior.
 - `src/latest_ai_development/config/connection.yml` owns named connection settings.
 - `src/latest_ai_development/config/settings.py` owns generic named-connection resolution.
@@ -65,6 +71,12 @@ create another node-builder class for standard LLM agents.
 Use `output_field` for a single text result. Use `output_mapping` when a generated
 Pydantic response schema must populate multiple state fields, including fields
 consumed by conditional routing. Do not parse model-generated JSON manually.
+Preserve the design's `output_schema` alongside the mapping. Required outputs,
+especially routing status, must always be present. Optional branch-specific
+outputs use nullable structured-response fields; null or missing optional values
+are omitted from the partial state update. Consumers must check the current
+status before reading them because cumulative state can retain an earlier value.
+Use `output_mapping` even for a single optional text output.
 
 ## Deterministic Nodes
 

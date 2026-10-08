@@ -198,14 +198,25 @@ def _validate_agents_config() -> None:
         if not isinstance(agent_config, Mapping):
             raise ValueError(f"Agent '{agent_id}' configuration must be a mapping")
 
+        model_config = agent_config.get("model")
+        if isinstance(model_config, Mapping):
+            primary_config = model_config.get("primary")
+            if not isinstance(primary_config, Mapping):
+                raise ValueError(f"Agent '{agent_id}' model.primary must be a mapping")
+            if (not isinstance(primary_config.get("modelId"), str)
+                or not primary_config["modelId"].strip()):
+                raise ValueError(f"Agent '{agent_id}' model.primary.modelId is required")
+        else:
+            primary_config = agent_config
+            model_config = agent_config
         provider = normalize_provider_name(
-            agent_config.get("provider") or models_config.get("default_provider")
+            primary_config.get("provider") or models_config.get("default_provider")
         )
         if not provider or provider not in providers:
             raise ValueError(f"Agent '{agent_id}' references unknown provider '{provider}'")
         provider_config = providers.get(provider, {})
         model = (
-            agent_config.get("model")
+            primary_config.get("modelId", primary_config.get("model"))
             or (
                 provider_config.get("chat_model")
                 if isinstance(provider_config, Mapping)
@@ -217,6 +228,27 @@ def _validate_agents_config() -> None:
             raise ValueError(
                 f"Agent '{agent_id}' must define a model name or use a configured default"
             )
+
+        defaults = primary_config.get("generationDefaults")
+        if defaults is not None and not isinstance(defaults, Mapping):
+            raise ValueError(f"Agent '{agent_id}' generationDefaults must be a mapping")
+        fallback = model_config.get("fallback")
+        if fallback is not None:
+            if not isinstance(fallback, Mapping):
+                raise ValueError(f"Agent '{agent_id}' fallback must be a mapping or null")
+            fallback_provider = normalize_provider_name(fallback.get("provider") or provider)
+            if fallback_provider not in providers:
+                raise ValueError(
+                    f"Agent '{agent_id}' references unknown fallback provider '{fallback_provider}'"
+                )
+            fallback_model = fallback.get("modelId", fallback.get("model"))
+            if not isinstance(fallback_model, str) or not fallback_model.strip():
+                raise ValueError(f"Agent '{agent_id}' model.fallback.modelId is required")
+            fallback_defaults = fallback.get("generationDefaults")
+            if fallback_defaults is not None and not isinstance(fallback_defaults, Mapping):
+                raise ValueError(
+                    f"Agent '{agent_id}' fallback generationDefaults must be a mapping"
+                )
 
         prompt_value = agent_config.get("prompt")
         if not isinstance(prompt_value, str) or not prompt_value.strip():
