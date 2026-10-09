@@ -105,15 +105,122 @@ def test_agent_optional_outputs_preserve_actual_outcome(
     node = builder.AgentNodeBuilder.build(
         node_id="GenerateSQL", agent_id="generator", execution_mode=execution_mode)
     updates = node({}) if execution_mode == "sync" else asyncio.run(node({}))
-    expected = {"status": status}
-    if sql is not None:
-        expected["sql"] = sql
-    if error is not None:
-        expected["error"] = error
+    expected = {"status": status, "sql": sql, "error": error}
     assert updates == expected
     assert builder._build_state_updates({"structured_response": expected}, config) == expected
+    assert builder._build_state_updates({"structured_response": {"status": status}}, config) == {
+        "status": status, "sql": None, "error": None}
     with pytest.raises(ValueError, match="missing configured fields"):
         builder._build_state_updates({"structured_response": {}}, config)
+
+
+@pytest.mark.parametrize('execution_mode', ['sync', 'async'])
+@pytest.mark.parametrize('reduced', [False, True])
+def test_optional_outputs_do_not_leak_between_real_graph_retries(
+    monkeypatch, execution_mode, reduced,
+):
+    from operator import add
+    from typing import Annotated, TypedDict
+
+    from langgraph.graph import END, START, StateGraph
+
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    class TrialState(TypedDict, total=False):
+        status: str
+        sql: str | None
+        rows: Annotated[list[str] | None, add] if reduced else list[str] | None
+        error: str | None
+        attempt: int
+        observations: list[dict]
+
+    config = {'role': 'Query', 'prompt': 'Return the actual current outcome.', 'reads_state': [],
+              'output_mapping': {name: name for name in ('status', 'sql', 'rows', 'error')},
+              'output_schema': {'status': {'type': 'string', 'required': True},
+                                'sql': {'type': 'string', 'required': False},
+                                'rows': {'type': 'array', 'items': {'type': 'string'},
+                                         'required': False},
+                                'error': {'type': 'string', 'required': False}}}
+    monkeypatch.setattr(builder, 'State', TrialState)
+    monkeypatch.setattr(builder, '_get_agent_config', lambda _: config)
+    monkeypatch.setattr(builder, 'get_agent_model_settings', lambda _: (None, []))
+    monkeypatch.setattr(builder.LLMFactory, 'create', lambda *_: object())
+    monkeypatch.setattr(builder, '_build_middleware', lambda *_: [])
+    monkeypatch.setattr(builder, 'get_tools_for_node', lambda _: [])
+    outcomes = [
+        dict(status='success', sql='first query', rows=['first'], error=None),
+        dict(status='failed', sql=None, rows=None, error='Current failure'),
+        dict(status='success', sql='new query', rows=['new'], error=None),
+    ]
+    pending = iter(outcomes)
+
+    def create_agent(**kwargs):
+        def invoke(_):
+            return {'structured_response': kwargs['response_format'](**next(pending))}
+
+        async def ainvoke(state):
+            return invoke(state)
+
+        return SimpleNamespace(invoke=invoke, ainvoke=ainvoke)
+
+    monkeypatch.setattr(builder, 'create_agent', create_agent)
+    agent = builder.AgentNodeBuilder.build(
+        node_id='Generate', agent_id='generator', execution_mode=execution_mode)
+
+    def observe(state):
+        snapshot = {name: state.get(name) for name in config['output_mapping']}
+        return {'observations': state.get('observations', []) + [snapshot],
+                'attempt': state.get('attempt', 0) + 1}
+
+    graph = StateGraph(TrialState)
+    graph.add_node('Generate', agent)
+    graph.add_node('Observe', observe)
+    graph.add_edge(START, 'Generate')
+    graph.add_edge('Generate', 'Observe')
+    graph.add_conditional_edges(
+        'Observe', lambda state: 'Generate' if state['attempt'] < 3 else END)
+    compiled = graph.compile()
+    result = (compiled.invoke({}) if execution_mode == 'sync'
+              else asyncio.run(compiled.ainvoke({})))
+    assert result['observations'] == outcomes
+    assert result['rows'] == ['new']
+    assert result['error'] is None
+
+
+def test_optional_output_clearing_preserves_available_value_reducers(monkeypatch):
+    from operator import add
+    from typing import Annotated, TypedDict
+
+    from langgraph.types import Overwrite
+
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    class TrialState(TypedDict):
+        rows: Annotated[list[str], add]
+
+    monkeypatch.setattr(builder, 'State', TrialState)
+    config = {'output_mapping': {'rows': 'rows'},
+              'output_schema': {'rows': {'type': 'array', 'required': False}}}
+    result = builder._build_state_updates(
+        {'structured_response': {'rows': ['new']}}, config, {'rows': ['previous']})
+    assert result == {'rows': ['new']}  # Ordinary declared accumulation is preserved.
+    cleared = builder._build_state_updates({'structured_response': {}}, config, {'rows': ['old']})
+    assert isinstance(cleared['rows'], Overwrite)
+    assert cleared['rows'].value is None
+    fresh = builder._build_state_updates(
+        {'structured_response': {'rows': ['new']}}, config, {'rows': None})
+    assert isinstance(fresh['rows'], Overwrite)
+    assert fresh['rows'].value == ['new']
+
+
+def test_optional_object_clears_independently_of_nested_required_properties():
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    config = {'output_mapping': {'result': 'result'}, 'output_schema': {
+        'type': 'object', 'properties': {'result': {
+            'type': 'object', 'properties': {'total': {'type': 'number'}}, 'required': ['total']}},
+        'required': []}}
+    assert builder._build_state_updates({'structured_response': {}}, config) == {'result': None}
 
 
 def test_agent_outputs_without_schema_remain_required():

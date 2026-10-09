@@ -73,9 +73,12 @@ Pydantic response schema must populate multiple state fields, including fields
 consumed by conditional routing. Do not parse model-generated JSON manually.
 Preserve the design's `output_schema` alongside the mapping. Required outputs,
 especially routing status, must always be present. Optional branch-specific
-outputs use nullable structured-response fields; null or missing optional values
-are omitted from the partial state update. Consumers must check the current
-status before reading them because cumulative state can retain an earlier value.
+outputs use nullable structured-response fields. Missing or null optional values
+explicitly clear the corresponding state fields to `None`, so previous results
+do not survive a later failure or out-of-scope invocation. The runtime bypasses
+reducers when clearing and reinitializing those fields, while preserving normal
+accumulation for available values. Consumers must check the current status and
+data availability before using an output.
 Use `output_mapping` even for a single optional text output.
 
 ## Deterministic Nodes

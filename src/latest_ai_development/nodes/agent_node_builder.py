@@ -7,10 +7,21 @@ from functools import reduce
 from operator import or_
 from pathlib import Path
 from types import GenericAlias
-from typing import Annotated, Any, Literal, cast, get_type_hints
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NotRequired,
+    Required,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
+from langgraph.types import Overwrite
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from latest_ai_development.config.settings import (
@@ -84,8 +95,8 @@ def _optional_output_fields(agent_config: Mapping[str, Any]) -> set[str]:
         str(output_field)
         for output_field, state_field in (agent_config.get("output_mapping") or {}).items()
         if isinstance(properties.get(state_field), Mapping)
-        and properties[state_field].get("required", state_field in required
-                                       if "properties" in schema else True) is False
+        and (state_field not in required if "properties" in schema
+             else properties[state_field].get("required", True) is False)
     }
 
 
@@ -170,7 +181,9 @@ def _build_response_format(
     return create_model(model_name, **fields)
 
 
-def _build_state_updates(result: Any, agent_config: Mapping[str, Any]) -> dict[str, Any]:
+def _build_state_updates(
+    result: Any, agent_config: Mapping[str, Any], state: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     output_mapping = agent_config.get("output_mapping")
     if not output_mapping:
         return {str(agent_config["output_field"]): _extract_content(result)}
@@ -187,12 +200,22 @@ def _build_state_updates(result: Any, agent_config: Mapping[str, Any]) -> dict[s
                       if field not in structured_content and field not in optional]
     if missing_fields:
         raise ValueError(f"Agent output is missing configured fields: {missing_fields}")
-    return {
-        str(state_field): structured_content[output_field]
-        for output_field, state_field in output_mapping.items()
-        if output_field in structured_content
-        and not (output_field in optional and structured_content[output_field] is None)
-    }
+    updates = {}
+    state_types = get_type_hints(State, include_extras=True) if optional else {}
+    for output_field, state_field in output_mapping.items():
+        value = structured_content.get(output_field)
+        annotation = state_types.get(str(state_field))
+        if get_origin(annotation) in (Required, NotRequired):
+            annotation = get_args(annotation)[0]
+        # Optional outputs describe this completed call, including absence.
+        # Clear unavailable values without passing None through a reducer.
+        # Resume ordinary accumulation once the cleared field has a new value.
+        if (output_field in optional and get_origin(annotation) is Annotated
+                and state is not None and str(state_field) in state
+                and (value is None or state[str(state_field)] is None)):
+            value = Overwrite(value)
+        updates[str(state_field)] = value
+    return updates
 
 
 def _build_middleware(
@@ -259,7 +282,7 @@ class AgentNodeBuilder:
                     {"messages": [HumanMessage(content=_build_user_message(state, reads_state))]},
                 )
             )
-            return _build_state_updates(result, agent_config)
+            return _build_state_updates(result, agent_config, state)
 
         async def agent_node_async(state: State, /) -> dict[str, Any]:
             logger.info(
@@ -274,7 +297,7 @@ class AgentNodeBuilder:
                     {"messages": [HumanMessage(content=_build_user_message(state, reads_state))]},
                 )
             )
-            return _build_state_updates(result, agent_config)
+            return _build_state_updates(result, agent_config, state)
 
         if execution_mode == "sync":
             return agent_node_sync
