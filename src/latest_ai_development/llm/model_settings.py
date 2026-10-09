@@ -194,6 +194,15 @@ def get_model_settings(
         extra["api_family"] = endpoint_settings["api_family"]
         extra["base_url"] = endpoint_settings["base_url"]
 
+    elif resolved_provider == "litellm":
+        api_key = _resolve_required_api_key(
+            direct_value=settings.litellm_api_key,
+            secret_name=settings.litellm_api_key_secret,
+            secrets_manager=secrets_manager,
+        )
+        extra["api_key"] = api_key
+        extra["base_url"] = settings.litellm_api_base
+
     elif resolved_provider == "ollama":
         extra["base_url"] = settings.ollama_base_url
 

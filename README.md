@@ -413,8 +413,8 @@ Omitting `model.fallback` keeps the configured provider fallback. Set
 
 Common environment variables:
 
-- `OPENAI_API_KEY`, `ANTHROPICAI_API_KEY`, `GEMINIAI_API_KEY`, or
-  `BEDROCK_AI_API_KEY`.
+- `OPENAI_API_KEY`, `ANTHROPICAI_API_KEY`, `GEMINIAI_API_KEY`,
+  `BEDROCK_AI_API_KEY`, `MICROSOFT_FOUNDRY_AI_API_KEY`, or `LITELLM_API_KEY`.
 - `CLOUD_PROVIDER`: empty for local mode, `AWS`, or `AZURE`.
 - `AZURE_KEY_VAULT_URL` and `AWS_REGION`.
 - `AWS_REGION_NAME`: Amazon Bedrock model region.

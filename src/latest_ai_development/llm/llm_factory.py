@@ -41,6 +41,7 @@ class LLMFactory:
         - Anthropic
         - Gemini
         - Bedrock
+        - LiteLLM
         - Ollama
         """
         settings = get_model_settings(
@@ -161,6 +162,14 @@ class LLMFactory:
                 **_foundry_kwargs(model_settings, api_key),
                 use_responses_api=True,
                 output_version="responses/v1",
+            )
+
+        if provider == "litellm":
+            return ChatOpenAI(
+                model=model_settings.model,
+                api_key=model_settings.extra.get("api_key"),
+                base_url=model_settings.extra.get("base_url"),
+                max_completion_tokens=model_settings.max_tokens,
             )
 
         if provider == "ollama":
