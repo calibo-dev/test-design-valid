@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from importlib import import_module
 from inspect import isawaitable, signature
+from pathlib import Path
 from typing import Any
+
+from langchain_core.tools import BaseTool, StructuredTool
 
 from latest_ai_development.config.settings import (
     get_agents_config,
@@ -13,6 +16,8 @@ from latest_ai_development.config.settings import (
 )
 
 REGISTERED_TOOLS: dict[str, Any] = {}
+_CONNECTION_MANAGER: Any | None = None
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
 
 def register_tool(name: str, tool: Any) -> None:
@@ -70,13 +75,54 @@ def _load_configured_tool(tool_name: str) -> Any:
         raise ValueError(f"Tool '{tool_name}' must not override its named connection")
     resolved_kwargs = dict(factory_kwargs)
     parameters = signature(factory).parameters
+    resolved_config = dict(tool_config)
+    if "connection_manager" in parameters:
+        manager = _get_connection_manager()
+        from latest_ai_development.tools.connection import resolve_tool_config
+
+        resolved_config = resolve_tool_config(
+            tool_name,
+            resolved_config,
+            manager.configurations,
+        )
+        resolved_kwargs.setdefault("connection_manager", manager)
     if "tool_name" in parameters:
         resolved_kwargs.setdefault("tool_name", tool_name)
     if "tool_config" in parameters:
-        resolved_kwargs.setdefault("tool_config", dict(tool_config))
-    tool = factory(**resolved_kwargs)
+        resolved_kwargs.setdefault("tool_config", resolved_config)
+    tool = _adapt_tool(factory(**resolved_kwargs))
     register_tool(tool_name, tool)
     return tool
+
+
+def _get_connection_manager() -> Any:
+    global _CONNECTION_MANAGER
+    if _CONNECTION_MANAGER is None:
+        from latest_ai_development.secrets_manager import SecretsManager
+        from latest_ai_development.tools.connection import ConnectionManager
+
+        _CONNECTION_MANAGER = ConnectionManager(
+            CONFIG_DIR,
+            SecretsManager().get_secret,
+        )
+    return _CONNECTION_MANAGER
+
+
+def _adapt_tool(implementation: Any) -> Any:
+    if isinstance(implementation, BaseTool):
+        return implementation
+    execute = getattr(implementation, "execute", None)
+    args_schema = getattr(implementation, "args_schema", None)
+    if not callable(execute) or args_schema is None:
+        raise TypeError("Tool factories must return a native tool or an executable implementation")
+    return StructuredTool.from_function(
+        func=execute,
+        name=implementation.name,
+        description=implementation.description,
+        args_schema=args_schema,
+        tags=getattr(implementation, "tags", []),
+        metadata=getattr(implementation, "metadata", {}),
+    )
 
 
 def get_tools_for_node(node_id: str) -> list[Any]:
@@ -109,3 +155,7 @@ async def close_registered_tools() -> None:
         result = close()
         if isawaitable(result):
             await result
+    global _CONNECTION_MANAGER
+    manager, _CONNECTION_MANAGER = _CONNECTION_MANAGER, None
+    if manager is not None:
+        manager.close()

@@ -127,6 +127,8 @@ def _validate_tools_config() -> set[str]:
             resolved_kwargs.setdefault("tool_name", tool_name)
         if "tool_config" in parameters:
             resolved_kwargs.setdefault("tool_config", dict(tool_config))
+        if "connection_manager" in parameters:
+            resolved_kwargs.setdefault("connection_manager", object())
         try:
             signature(resolved_factory).bind(**resolved_kwargs)
         except TypeError as exc:

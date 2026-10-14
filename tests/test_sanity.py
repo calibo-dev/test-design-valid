@@ -1,4 +1,6 @@
 import asyncio
+import sys
+from types import ModuleType
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +9,67 @@ from latest_ai_development.config import validators
 from latest_ai_development.config.settings import get_graph_config, normalize_graph_config
 from latest_ai_development.graph.state import OUTPUT_FIELDS
 from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
+
+
+def test_tool_registry_injects_shared_connection_manager_and_adapts_tool(monkeypatch):
+    from pydantic import BaseModel
+
+    from latest_ai_development.tools import tool_registry
+
+    class Input(BaseModel):
+        value: str
+
+    class Implementation:
+        name = "Country reference"
+        description = "Read country data"
+        args_schema = Input
+        tags = ["country"]
+        metadata = {"connector": "snowflake"}
+
+        def execute(self, value: str) -> str:
+            return value.upper()
+
+    class Manager:
+        configurations = {"reference": {"connector": {}, "configuration": {}}}
+
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    manager = Manager()
+    connection_module = ModuleType("latest_ai_development.tools.connection")
+    connection_module.resolve_tool_config = lambda name, config, connections: {
+        **config,
+        **connections[config["connection_name"]],
+    }
+    monkeypatch.setitem(sys.modules, connection_module.__name__, connection_module)
+    monkeypatch.setattr(tool_registry, "_get_connection_manager", lambda: manager)
+    monkeypatch.setattr(tool_registry, "get_tools_config", lambda: {"tools": {
+        "Country reference": {
+            "factory": "test_connector:create_tool",
+            "connection_name": "reference",
+            "description": "Read country data",
+        }
+    }})
+    factory_module = ModuleType("test_connector")
+
+    def create_tool(*, tool_name, tool_config, connection_manager):
+        assert tool_name == "Country reference"
+        assert tool_config["connector"] == {}
+        assert connection_manager is manager
+        return Implementation()
+
+    factory_module.create_tool = create_tool
+    monkeypatch.setitem(sys.modules, factory_module.__name__, factory_module)
+    monkeypatch.setattr(tool_registry, "_CONNECTION_MANAGER", manager)
+    tool_registry.REGISTERED_TOOLS.clear()
+
+    tool = tool_registry.get_tools_by_names(["Country reference"])[0]
+    assert tool.invoke({"value": "india"}) == "INDIA"
+    asyncio.run(tool_registry.close_registered_tools())
+    assert manager.closed
 
 
 @pytest.fixture
