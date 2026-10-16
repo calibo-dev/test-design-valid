@@ -167,6 +167,7 @@ def test_graph_preserves_internal_defaults_and_public_input_filter(monkeypatch):
     monkeypatch.setattr(graph_builder, "OutputState", PublicOutput)
     monkeypatch.setattr(graph_builder, "NODE_REGISTRY", {"Finish": finish})
     monkeypatch.setattr(graph_builder, "get_graph_config", lambda: {
+        "graph_id": "configured_workflow",
         "entry_point": "Finish", "final_output_field": "result", "end_nodes": ["Finish"],
         "nodes": {"Finish": {"type": "deterministic"}}, "edges": [{"from": "Finish", "to": "END"}],
     })
@@ -177,7 +178,52 @@ def test_graph_preserves_internal_defaults_and_public_input_filter(monkeypatch):
     initial = controller.build_initial_state({"request": "x", "attempts": 99})
     assert initial == {"request": "x", "attempts": 0}
     graph = graph_builder.GraphBuilder.build()
+    assert graph.name == "configured_workflow"
     assert asyncio.run(graph.ainvoke(initial)) == {"result": "0"}
+
+
+def test_graph_and_agent_trace_names_use_their_configured_ids(monkeypatch):
+    from typing import TypedDict
+
+    from latest_ai_development.graph import graph_builder
+
+    class TestState(TypedDict, total=False):
+        result: str
+
+    monkeypatch.setattr(graph_builder, "State", TestState)
+    monkeypatch.setattr(graph_builder, "OutputState", TestState)
+    monkeypatch.setattr(
+        graph_builder.AgentNodeBuilder,
+        "build",
+        lambda **_: lambda state: {"result": "ok"},
+    )
+    monkeypatch.setattr(graph_builder, "get_graph_config", lambda: {
+        "graph_id": "sales_workflow",
+        "entry_point": "AnalyzeSales",
+        "end_nodes": ["AnalyzeSales"],
+        "nodes": {"AnalyzeSales": {"type": "agent", "agent": "sales_analyst"}},
+        "edges": [{"from": "AnalyzeSales", "to": "END"}],
+    })
+
+    graph = graph_builder.GraphBuilder.build()
+
+    assert graph.name == "sales_workflow"
+    assert graph.nodes["AnalyzeSales"].metadata == {
+        "component_type": "node",
+        "node_id": "AnalyzeSales",
+        "agent_id": "sales_analyst",
+    }
+
+
+def test_router_trace_name_uses_its_source_node():
+    from latest_ai_development.graph.graph_builder import GraphBuilder
+
+    router = GraphBuilder._wrap_router_callable(
+        "evaluate_feedback",
+        lambda state: state["route"],
+    )
+
+    assert router.__name__ == "evaluate_feedback_router"
 
 
 def test_interaction_wrapper_owns_only_the_declared_human_response(monkeypatch):

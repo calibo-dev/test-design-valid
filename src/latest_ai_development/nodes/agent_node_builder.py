@@ -264,6 +264,7 @@ class AgentNodeBuilder:
             "tools": tools,
             "system_prompt": system_prompt,
             "middleware": middleware,
+            "name": agent_id,
         }
         if response_format is not None:
             agent_kwargs["response_format"] = response_format
