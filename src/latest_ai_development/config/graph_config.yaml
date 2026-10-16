@@ -237,19 +237,3 @@ tracing:
       user_input: user_input
     output_fields:
       final_response: final_response
-  nodes:
-    classify_sentiment:
-      enabled: true
-      name: Sentiment Classification Node
-      run_type: chain
-      tags:
-        - node
-        - classification
-    evaluate_feedback:
-      enabled: true
-      name: Weighted Feedback Evaluation Node
-      run_type: chain
-      tags:
-        - node
-        - deterministic
-        - routing

@@ -135,24 +135,6 @@ def trace_workflow() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     return _lazy_traceable(lambda: _workflow_trace_spec())
 
 
-def trace_node(node_id: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    return _lazy_traceable(lambda: _node_trace_spec(node_id))
-
-
-async def atrace_node_execution(
-    node_id: str,
-    invoke: Callable[[dict[str, Any]], Any],
-    *,
-    state: dict[str, Any],
-) -> Any:
-    @trace_node(node_id)
-    async def _invoke(*, state: dict[str, Any]) -> Any:
-        result = invoke(state)
-        return await result if isawaitable(result) else result
-
-    return await _invoke(state=state)
-
-
 async def atrace_workflow_execution(
     invoke: Callable[[Any], Any],
     *,
@@ -251,15 +233,6 @@ def _workflow_trace_spec() -> dict[str, Any]:
     )
 
 
-def _node_trace_spec(node_id: str) -> dict[str, Any]:
-    config_spec = _get_named_tracing_spec(node_id, "nodes")
-    return _normalize_trace_spec(
-        _default_node_trace_spec(node_id),
-        config_spec,
-        fallback_name=_default_node_name(node_id),
-    )
-
-
 def _default_workflow_trace_spec() -> dict[str, Any]:
     return {
         "enabled": True,
@@ -283,33 +256,6 @@ def _default_workflow_trace_spec() -> dict[str, Any]:
             "error_count": {"path": "errors", "transform": "len"},
         },
     }
-
-
-def _default_node_trace_spec(node_id: str) -> dict[str, Any]:
-    return {
-        "enabled": True,
-        "name": _default_node_name(node_id),
-        "run_type": "chain",
-        "tags": ["node", node_id],
-        "metadata": {
-            "component_type": "node",
-            "node_id": node_id,
-        },
-        "input_fields": {
-            "user_input": "state.user_input",
-            "input_keys": {"path": "state", "transform": "keys"},
-            "error_count": {"path": "state.errors", "transform": "len"},
-        },
-        "output_fields": {
-            "output_keys": {"path": ".", "transform": "keys"},
-            "final_response_chars": {"path": "final_response", "transform": "len"},
-            "error_count": {"path": "errors", "transform": "len"},
-        },
-    }
-
-
-def _default_node_name(node_id: str) -> str:
-    return f"{node_id.replace('_', ' ').title()} Node"
 
 
 def _normalize_trace_spec(
@@ -462,10 +408,8 @@ def _build_field_processor(field_specs: Any) -> Callable[[Any], dict[str, Any]]:
 
 
 __all__ = [
-    "atrace_node_execution",
     "atrace_workflow_execution",
     "get_tracing_backend",
     "initialize_langsmith_tracing",
-    "trace_node",
     "trace_workflow",
 ]

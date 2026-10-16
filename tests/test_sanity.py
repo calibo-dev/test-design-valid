@@ -153,6 +153,7 @@ def test_agent_optional_outputs_preserve_actual_outcome(
         "status": str, "sql": str, "error": str})
 
     def create_agent(**kwargs):
+        assert kwargs["name"] == "generator"
         response = kwargs["response_format"]
         result = {"structured_response": response(status=status, sql=sql, error=error)}
         assert set(response.model_json_schema()["required"]) == {"status", "sql", "error"}

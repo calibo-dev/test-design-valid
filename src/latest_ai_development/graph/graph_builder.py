@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from inspect import Parameter, signature
+from inspect import Parameter, isawaitable, signature
 from typing import Any, cast
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -15,7 +15,6 @@ from latest_ai_development.graph.state import OutputState, State
 from latest_ai_development.logging_utils import summarize_state_delta, summarize_state_keys
 from latest_ai_development.nodes.agent_node_builder import AgentNodeBuilder
 from latest_ai_development.nodes.workflow_nodes import NODE_REGISTRY, ROUTER_REGISTRY
-from latest_ai_development.tracking import atrace_node_execution
 
 logger = logging.getLogger(__name__)
 
@@ -91,15 +90,13 @@ class GraphBuilder:
                 summarize_state_keys(input_state),
             )
             try:
-                result = await atrace_node_execution(
-                    node_id,
-                    lambda current_state: cls._invoke_with_runtime(
-                        node_callable,
-                        current_state,
-                        runtime,
-                    ),
-                    state=state,
+                result = cls._invoke_with_runtime(
+                    node_callable,
+                    state,
+                    runtime,
                 )
+                if isawaitable(result):
+                    result = await result
             except Exception:
                 logger.exception("Node failed | node_id=%s", node_id)
                 raise
@@ -141,6 +138,7 @@ class GraphBuilder:
             )
             return decision
 
+        wrapped_router.__name__ = f"{source_node_id}_router"
         return wrapped_router
 
     @staticmethod
@@ -204,6 +202,9 @@ class GraphBuilder:
         )
         for node_id, node_config in nodes.items():
             node_callable = cls._resolve_node_callable(node_id, node_config)
+            node_metadata = {"component_type": "node", "node_id": node_id}
+            if node_config.get("type") == "agent":
+                node_metadata["agent_id"] = str(node_config["agent"])
             destinations = tuple(
                 cls._resolve_target(str(target))
                 for target in node_config.get("command_destinations", [])
@@ -211,6 +212,7 @@ class GraphBuilder:
             workflow.add_node(
                 node_id,
                 cast(Any, cls._wrap_node_callable(node_id, node_callable)),
+                metadata=node_metadata,
                 destinations=destinations or None,
             )
 
@@ -253,4 +255,8 @@ class GraphBuilder:
             )
 
         logger.info("Graph compilation completed")
-        return workflow.compile(checkpointer=cls._build_checkpointer(graph_config))
+        graph_name = str(graph_config.get("graph_id") or "langgraph_workflow").strip()
+        return workflow.compile(
+            checkpointer=cls._build_checkpointer(graph_config),
+            name=graph_name,
+        )
