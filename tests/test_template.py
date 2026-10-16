@@ -18,6 +18,8 @@ def test_template_configuration_is_valid() -> None:
 
 @pytest.fixture
 def connection_tools(monkeypatch):
+    from pydantic import BaseModel
+
     from latest_ai_development.config import settings
     from latest_ai_development.tools import tool_registry
 
@@ -36,8 +38,22 @@ def connection_tools(monkeypatch):
     monkeypatch.setattr(tool_registry, "get_tools_config", lambda: {"tools": tools})
     created = []
 
+    class Input(BaseModel):
+        value: str = ""
+
+    class Implementation:
+        description = "Test configured tool"
+        args_schema = Input
+
+        def __init__(self, name, config):
+            self.name = name
+            self.config = config
+
+        def execute(self, value: str = "") -> str:
+            return value
+
     def factory(*, tool_name, tool_config):
-        tool = SimpleNamespace(name=tool_name, config=tool_config, close=lambda: None)
+        tool = Implementation(tool_name, tool_config)
         created.append(tool)
         return tool
 
@@ -54,8 +70,8 @@ def test_named_connections_resolve_validate_and_preserve_tool_cache(connection_t
     assert validators._validate_tools_config() == set(tools)
     loaded = registry.get_tools_by_names(["One", "Two", "Three", "One"])
     assert len(loaded) == 3
-    assert loaded[0].config["configuration"] == loaded[1].config["configuration"]
-    assert loaded[2].config["configuration"]["account"] == "account-two"
+    assert created[0].config["configuration"] == created[1].config["configuration"]
+    assert created[2].config["configuration"]["account"] == "account-two"
     assert "configuration" not in tools["One"]
     assert registry.get_tools_by_names(["One"])[0] is loaded[0]
     assert len(created) == 3
@@ -86,11 +102,12 @@ def test_invalid_connection_definition_rejected(connection_tools):
 
 
 def test_tools_without_connection_reference_keep_existing_factory_contract(connection_tools):
-    tools, _, _, registry = connection_tools
+    tools, _, created, registry = connection_tools
     tools["One"].pop("connection_name")
     tools["One"]["configuration"] = {"account": "legacy"}
     validators._validate_tools_config()
-    assert registry.get_tools_by_names(["One"])[0].config == tools["One"]
+    registry.get_tools_by_names(["One"])
+    assert created[0].config == tools["One"]
 
 
 def test_tool_free_template_initializes_without_connector_modules():

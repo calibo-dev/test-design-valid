@@ -54,7 +54,6 @@ def _load_configured_tool(tool_name: str) -> Any:
     if not isinstance(tool_config, Mapping):
         return None
 
-    tool_config = resolve_tool_config(tool_name, tool_config)
     factory_reference = tool_config.get("factory")
     if not isinstance(factory_reference, str):
         return None
@@ -78,14 +77,18 @@ def _load_configured_tool(tool_name: str) -> Any:
     resolved_config = dict(tool_config)
     if "connection_manager" in parameters:
         manager = _get_connection_manager()
-        from latest_ai_development.tools.connection import resolve_tool_config
+        from latest_ai_development.tools.connection import (
+            resolve_tool_config as resolve_connection_tool_config,
+        )
 
-        resolved_config = resolve_tool_config(
+        resolved_config = resolve_connection_tool_config(
             tool_name,
             resolved_config,
             manager.configurations,
         )
         resolved_kwargs.setdefault("connection_manager", manager)
+    else:
+        resolved_config = resolve_tool_config(tool_name, resolved_config)
     if "tool_name" in parameters:
         resolved_kwargs.setdefault("tool_name", tool_name)
     if "tool_config" in parameters:
