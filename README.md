@@ -31,6 +31,20 @@ The template separates workflow configuration from stable runtime code:
 See `approach.md` for the refactor rationale, ownership rules, and generated-file
 targets.
 
+## Tracing
+
+When LangSmith tracing is enabled, workflow traces default to the public fields
+exported as `INPUT_FIELDS` and `OUTPUT_FIELDS` in `graph/state.py`. This keeps
+renamed request fields and full public responses visible without tracing arbitrary
+internal state. Native LangGraph node, model and tool spans keep their hierarchy.
+
+Workflow trace metadata records `execution_status` and, on exceptions,
+`error_type` and `error_category`. These describe execution, not a returned
+business outcome. Exceptions keep their original traceback and propagate normally;
+a failed invocation does not fabricate returned state or an `error_count` of zero.
+Configure `tracing.workflow` in `graph_config.yaml` to override field mappings,
+names or tags. Input paths start with `inputs.`, for example `inputs.user_question`.
+
 ## Sample Workflow
 
 ```text

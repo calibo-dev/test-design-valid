@@ -234,6 +234,6 @@ tracing:
       workflow_version: "1.0"
     input_fields:
       flow_run_id: flow_run_id
-      user_input: user_input
+      user_input: inputs.user_input
     output_fields:
       final_response: final_response

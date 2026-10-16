@@ -287,3 +287,129 @@ def test_design_graph_preserves_checkpoint_and_resume_configuration():
     assert isinstance(GraphBuilder._build_checkpointer(normalized), InMemorySaver)
     graph["persistence"]["enabled"] = False
     assert GraphBuilder._build_checkpointer(normalize_graph_config({"graph": graph})) is None
+
+
+@pytest.fixture
+def workflow_trace_capture(monkeypatch):
+    from langsmith import Client, RunTree, traceable
+
+    from latest_ai_development import tracking
+
+    # Exercise the installed tracing SDK without sending requests to LangSmith.
+    monkeypatch.setattr(Client, "create_run", lambda *args, **kwargs: None)
+    client = Client(api_key="test-only", auto_batch_tracing=False)
+    runs = []
+    monkeypatch.setattr(RunTree, "patch", lambda run: runs.append(run))
+    monkeypatch.setattr(tracking, "traceable", lambda **kwargs: traceable(
+        client=client, **kwargs,
+    ))
+    monkeypatch.setattr(tracking, "get_tracing_backend", lambda: "LANGSMITH")
+    monkeypatch.setattr(tracking, "get_graph_config", lambda: {"graph_id": "reference_lookup"})
+    monkeypatch.setattr(tracking, "INPUT_FIELDS", ("user_question",))
+    monkeypatch.setattr(tracking, "OUTPUT_FIELDS", ("answer",))
+    yield tracking, runs
+    client.close()
+
+
+def test_workflow_trace_uses_public_contract_and_preserves_child_spans(workflow_trace_capture):
+    from langsmith import tracing_context
+
+    tracking, runs = workflow_trace_capture
+
+    @tracking.traceable(name="reference_tool", run_type="tool")
+    def reference_tool():
+        return "Example answer"
+
+    async def invoke(state):
+        return {"answer": reference_tool(), "internal_value": "not a public output"}
+
+    async def run():
+        with tracing_context(enabled=True):
+            return await tracking.atrace_workflow_execution(
+                invoke, flow_run_id="test-flow",
+                inputs={"user_question": "Example question", "credential": "not public"},
+                initial_state={"user_question": "Example question"},
+            )
+
+    result = asyncio.run(run())
+    workflow = next(run for run in runs if run.name == "reference_lookup")
+    child = next(run for run in runs if run.name == "reference_tool")
+    assert result["internal_value"] == "not a public output"
+    assert workflow.inputs == {
+        "flow_run_id": "test-flow", "user_question": "Example question",
+        "initial_state_keys": ["user_question"],
+    }
+    assert workflow.outputs == {"answer": "Example answer"}
+    assert workflow.metadata["execution_status"] == "success"
+    assert child.parent_run_id == workflow.id
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("error,category", [
+    (RuntimeError("metadata_discovery_failed"), "execution"),
+    (TimeoutError("request timed out"), "timeout"),
+])
+def test_failed_trace_has_no_fabricated_outputs_and_preserves_exception(
+    workflow_trace_capture, asynchronous, error, category,
+):
+    from langsmith import tracing_context
+
+    tracking, runs = workflow_trace_capture
+
+    def fail(**kwargs):
+        raise error
+
+    async def async_fail(**kwargs):
+        raise error
+
+    traced = tracking.trace_workflow()(async_fail if asynchronous else fail)
+    with tracing_context(enabled=True), pytest.raises(type(error)) as captured:
+        if asynchronous:
+            asyncio.run(traced(inputs={"user_question": "Example question"}))
+        else:
+            traced(inputs={"user_question": "Example question"})
+
+    assert captured.value is error
+    workflow = runs[-1]
+    assert workflow.error
+    assert workflow.outputs == {}
+    assert workflow.metadata["execution_status"] == "failed"
+    assert workflow.metadata["error_category"] == category
+    assert workflow.metadata["error_type"] == type(error).__name__
+    assert str(error) not in str(workflow.metadata)
+
+
+def test_workflow_tracing_keeps_explicit_field_overrides(workflow_trace_capture, monkeypatch):
+    from langsmith import tracing_context
+
+    tracking, runs = workflow_trace_capture
+    monkeypatch.setattr(tracking, "get_graph_config", lambda: {"tracing": {"workflow": {
+        "name": "Configured lookup",
+        "input_fields": {"question_length": {"path": "inputs.user_question", "transform": "len"}},
+        "output_fields": {"answer_length": {"path": "answer", "transform": "len"}},
+    }}})
+
+    @tracking.trace_workflow()
+    def invoke(**kwargs):
+        return {"answer": "hello"}
+
+    with tracing_context(enabled=True):
+        invoke(inputs={"user_question": "example"})
+
+    workflow = runs[-1]
+    assert workflow.name == "Configured lookup"
+    assert workflow.inputs == {"question_length": 7}
+    assert workflow.outputs == {"answer_length": 5}
+
+
+def test_disabled_workflow_trace_keeps_execution_unchanged(monkeypatch):
+    from latest_ai_development import tracking
+
+    monkeypatch.setattr(tracking, "get_tracing_backend", lambda: "NONE")
+    monkeypatch.setattr(tracking, "traceable", lambda **kwargs: pytest.fail("Tracing disabled"))
+
+    @tracking.trace_workflow()
+    def invoke():
+        return {"answer": "hello"}
+
+    assert invoke() == {"answer": "hello"}
