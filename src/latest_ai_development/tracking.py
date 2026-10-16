@@ -10,6 +10,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from latest_ai_development.config.settings import get_graph_config, get_settings
+from latest_ai_development.graph.state import INPUT_FIELDS, OUTPUT_FIELDS
 from latest_ai_development.secrets_manager import SecretsManager
 
 load_dotenv()
@@ -22,12 +23,15 @@ if (
     os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
 traceable: Any
+get_current_run_tree: Any
 try:
+    from langsmith import get_current_run_tree
     from langsmith import traceable as langsmith_traceable
 
     traceable = langsmith_traceable
 except ImportError:  # pragma: no cover
     traceable = None
+    get_current_run_tree = None
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -193,7 +197,7 @@ def _traceable_from_spec(
     if not spec.get("enabled", True):
         return lambda func: func
 
-    return traceable(
+    trace_decorator = traceable(
         name=spec.get("name") or "Trace",
         run_type=spec.get("run_type", "chain"),
         tags=list(spec.get("tags", [])),
@@ -201,6 +205,48 @@ def _traceable_from_spec(
         process_inputs=_build_field_processor(spec.get("input_fields")),
         process_outputs=_build_field_processor(spec.get("output_fields")),
     )
+
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        if iscoroutinefunction(func):
+            @wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    result = await func(*args, **kwargs)
+                except Exception as exc:
+                    _record_trace_outcome(exc)
+                    raise
+                _record_trace_outcome()
+                return result
+
+            return trace_decorator(async_wrapper)
+
+        @wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            try:
+                result = func(*args, **kwargs)
+            except Exception as exc:
+                _record_trace_outcome(exc)
+                raise
+            _record_trace_outcome()
+            return result
+
+        return trace_decorator(wrapper)
+
+    return decorator
+
+
+def _record_trace_outcome(error: Exception | None = None) -> None:
+    run = get_current_run_tree() if get_current_run_tree is not None else None
+    if run is None:
+        return
+    metadata = {"execution_status": "success" if error is None else "failed"}
+    if error is not None:
+        category = next((label for kind, label in (
+            (TimeoutError, "timeout"), (PermissionError, "permission"),
+            (ConnectionError, "connection"), (ValueError, "validation"),
+        ) if isinstance(error, kind)), "execution")
+        metadata.update(error_type=type(error).__name__, error_category=category)
+    run.add_metadata(metadata)
 
 
 def _get_tracing_config() -> dict[str, Any]:
@@ -234,27 +280,23 @@ def _workflow_trace_spec() -> dict[str, Any]:
 
 
 def _default_workflow_trace_spec() -> dict[str, Any]:
+    graph_config = get_graph_config()
+    workflow_name = graph_config.get("graph_id") or "LangGraph Workflow"
     return {
         "enabled": True,
-        "name": "LangGraph Workflow",
+        "name": workflow_name,
         "run_type": "chain",
         "tags": ["workflow", "langgraph"],
         "metadata": {
-            "workflow_name": "langgraph_workflow",
-            "workflow_version": "1.0",
+            "workflow_name": workflow_name,
             "component_type": "workflow",
         },
         "input_fields": {
             "flow_run_id": "flow_run_id",
-            "user_input": "inputs.user_input",
+            **{field: f"inputs.{field}" for field in INPUT_FIELDS},
             "initial_state_keys": {"path": "initial_state", "transform": "keys"},
         },
-        "output_fields": {
-            "output_keys": {"path": ".", "transform": "keys"},
-            "has_final_response": {"path": "final_response", "transform": "bool"},
-            "final_response_chars": {"path": "final_response", "transform": "len"},
-            "error_count": {"path": "errors", "transform": "len"},
-        },
+        "output_fields": {field: field for field in OUTPUT_FIELDS},
     }
 
 
@@ -391,6 +433,9 @@ def _build_field_processor(field_specs: Any) -> Callable[[Any], dict[str, Any]]:
     normalized_specs = {name: _normalize_field_spec(spec) for name, spec in specs.items()}
 
     def processor(payload: Any) -> dict[str, Any]:
+        # An exception has no returned state. Do not fabricate output values or counts.
+        if payload is None:
+            return {}
         if not normalized_specs:
             if isinstance(payload, Mapping):
                 return {"keys": sorted(payload.keys())}

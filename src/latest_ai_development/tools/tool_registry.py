@@ -101,8 +101,9 @@ def _load_configured_tool(tool_name: str) -> Any:
 def _get_connection_manager() -> Any:
     global _CONNECTION_MANAGER
     if _CONNECTION_MANAGER is None:
-        from latest_ai_development.secrets_manager import SecretsManager
         from latest_ai_development.tools.connection import ConnectionManager
+
+        from latest_ai_development.secrets_manager import SecretsManager
 
         _CONNECTION_MANAGER = ConnectionManager(
             CONFIG_DIR,
