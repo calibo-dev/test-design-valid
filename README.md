@@ -400,6 +400,7 @@ Provider defaults live in `config/models.yaml`. Each agent uses `model.primary`
 and optional `model.fallback` sections in `config/agents.yaml`, matching the
 LangChain stage model structure. Each supplied section requires `modelId` and
 accepts optional `provider` and `generationDefaults`.
+LiteLLM profiles may also define `litellm_api_base`.
 
 An omitted primary provider uses `models.yaml.default_provider`; a fallback
 inherits the primary provider unless it supplies its own. Generation overrides

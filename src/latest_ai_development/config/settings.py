@@ -73,9 +73,6 @@ class Settings(BaseSettings):
     )
     litellm_api_key: str = Field(default="", alias="LITELLM_API_KEY")
     litellm_api_key_secret: str = Field(default="", alias="LITELLM_API_KEY_SECRET")
-    litellm_api_base: str = Field(
-        default="https://ai-gateway.devtools.ibdp.calibo.com", alias="LITELLM_API_BASE"
-    )
 
     cloud_provider: str = Field(default="", alias="CLOUD_PROVIDER")
     azure_key_vault_url: str = Field(default="", alias="AZURE_KEY_VAULT_URL")

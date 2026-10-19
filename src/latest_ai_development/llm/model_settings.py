@@ -97,6 +97,7 @@ def get_model_settings(
     section: str = "primary",
     model_name: str | None = None,
     generation_defaults: dict[str, Any] | None = None,
+    api_base: str | None = None,
 ) -> ModelSettings:
     settings = get_settings()
     models_cfg = get_models_config()
@@ -201,7 +202,7 @@ def get_model_settings(
             secrets_manager=secrets_manager,
         )
         extra["api_key"] = api_key
-        extra["base_url"] = settings.litellm_api_base
+        extra["base_url"] = api_base or provider_cfg["api_base"]
 
     elif resolved_provider == "ollama":
         extra["base_url"] = settings.ollama_base_url
@@ -243,6 +244,7 @@ def get_agent_model_settings(
         primary_config.get("provider"),
         model_name=primary_config.get("modelId", primary_config.get("model")),
         generation_defaults=primary_config.get("generationDefaults"),
+        api_base=primary_config.get("litellm_api_base"),
     )
     if "fallback" not in model_config:
         return primary, get_fallback_model_settings(primary.provider)
@@ -258,6 +260,7 @@ def get_agent_model_settings(
         fallback.get("provider") or primary.provider,
         model_name=fallback_model,
         generation_defaults=fallback.get("generationDefaults"),
+        api_base=fallback.get("litellm_api_base"),
     )]
 
 

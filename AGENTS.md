@@ -24,6 +24,8 @@ runtime infrastructure.
   configuration; explicit `model.fallback: null` disables fallback for that agent.
   An omitted primary provider resolves to `models.yaml.default_provider`; fallback
   inherits the primary provider. Legacy scalar provider/model entries remain valid.
+  LiteLLM profiles may also define
+  `litellm_api_base`, omitted base URLs resolve to `models.yaml.providers.litellm.api_base`.
 - `src/latest_ai_development/config/tools.yaml` owns tool factories and behavior.
 - `src/latest_ai_development/config/connection.yml` owns named connection settings.
 - `src/latest_ai_development/config/settings.py` owns generic named-connection resolution.
