@@ -198,7 +198,8 @@ def get_model_settings(
     elif resolved_provider == "litellm":
         api_key = _resolve_required_api_key(
             direct_value=settings.litellm_api_key,
-            secret_name=settings.litellm_api_key_secret,
+            secret_name=settings.litellm_api_key_secret
+            or provider_cfg.get("CONFIGURATION_NAME", ""),
             secrets_manager=secrets_manager,
         )
         extra["api_key"] = api_key
