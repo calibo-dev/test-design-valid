@@ -45,87 +45,20 @@ a failed invocation does not fabricate returned state or an `error_count` of zer
 Configure `tracing.workflow` in `graph_config.yaml` to override field mappings,
 names or tags. Input paths start with `inputs.`, for example `inputs.user_question`.
 
-## Sample Workflow
-
-```text
-START
-  -> prepare_feedback
-       invalid -> finalize_output -> END
-       valid   -> classify_sentiment -> evaluate_feedback
-                    appreciation    -> appreciation_response -> finalize_output
-                    clarification   -> clarification_response
-                                        -> request_clarification -> classify_sentiment
-                    service_recovery -> service_recovery_response
-                                        -> policy_guidance -> finalize_output
-                    human_review    -> interrupt/approval -> finalize_output
-```
-
-The sample shows both routing styles. `prepare_feedback` uses a simple configured
-`decision_field`. `evaluate_feedback` computes weighted urgency and policy-risk
-scores, then a named Python router combines those scores with sentiment and model
-confidence to select one of four paths. Confident positive and ordinary negative
-feedback receive automatic responses. Unclear feedback pauses for clarification
-and is reclassified after resume; high-risk feedback pauses for approval.
-
 ## Agent Configuration
 
-```yaml
-agents:
-  sentiment_classifier:
-    role: Customer feedback sentiment classifier
-    prompt: prompts/sentiment_classifier.md
-    model:
-      primary:
-        provider: OpenAI
-        modelId: gpt-4.1-mini
-        generationDefaults:
-          temperature: 0.3
-          topP: 1.0
-          maxOutputTokens: 2000
-      fallback:
-        provider: OpenAI
-        modelId: gpt-4.1-nano
-        generationDefaults:
-          temperature: 0.3
-          topP: 1.0
-          maxOutputTokens: 2000
-    reads_state:
-      - normalized_feedback
-    writes_state:
-      - sentiment
-      - confidence
-      - sentiment_reason
-    output_mapping:
-      sentiment: sentiment
-      confidence: confidence
-      reason: sentiment_reason
-    tools: []
-    mcp_servers: []
-```
+Each agent in `agents.yaml` declares its role, model configuration, state access patterns, and tool assignments:
+
+- `role`: Describes the agent's purpose
+- `model`: Primary and optional fallback model definitions
+- `reads_state`: List of state fields the agent reads as input
+- `writes_state`: List of state fields the agent writes as output
+- `output_mapping`: Map workflow response fields to state fields (for structured responses)
+- `tools`: List of configured tool names (from `tools.yaml`)
+- `mcp_servers`: List of MCP server names (from `mcp.yaml`)
 
 Tool-backed agents list configured tool names in `tools`. Separate connection
-settings from tool behavior:
-
-```yaml
-# config/connection.yml
-connections:
-  country_connection:
-    connector: {category: RDBMS, type: SNOWFLAKE}
-    configuration:
-      account: example-account
-      warehouse: example-warehouse
-      database: example-database
-      schema: example-schema
-      user: example-service-user
-
-# config/tools.yaml
-tools:
-  Country Data Tool:
-    factory: latest_ai_development.tools.snowflake_connector:create_tool
-    connection_name: country_connection
-    description: Country reference lookup.
-    purpose: Retrieve country metadata and query results.
-```
+settings from tool behavior in `config/connection.yml` and `config/tools.yaml`.
 
 The registry resolves `connection_name` and passes the tool factory its exact
 `tool_name` and resolved `tool_config` using the existing factory signature.
@@ -176,170 +109,49 @@ output_mapping:
 
 Declare graph-wide state explicitly in `graph/state.py`. `Required` controls the
 public API requirement, `Annotated` attaches reducers, and `state_defaults()`
-provides isolated defaults for each run.
-
-```python
-class InputState(TypedDict, total=False):
-    user_input: Required[str]
-
-class OutputState(TypedDict, total=False):
-    final_response: str
-
-class State(TypedDict, total=False):
-    user_input: str
-    errors: Annotated[list[str], add]
-    decision: str
-    final_response: str
-```
+provides isolated defaults for each run. Define `InputState`, `OutputState`, and
+`State` (combining both) with exact field names and types.
 
 Agent nodes reference an entry from `agents.yaml`:
 
-```yaml
-graph:
-  nodes:
-    - node_id: classify_sentiment
-      node_type: agent
-      agent_name: sentiment_classifier
-```
-
 Every deterministic node exposes its operation contract in configuration. Its
-node ID selects the direct Python callable from `NODE_REGISTRY`:
+node ID selects the direct Python callable from `NODE_REGISTRY`. All deterministic
+nodes declare `reads_state`, `writes_state`, and optional `metadata` describing
+parameters and behavior.
 
-```yaml
-graph:
-  nodes:
-    - node_id: prepare_feedback
-      node_type: deterministic
-      operation_type: input_validation
-      description: Validate and normalize incoming customer feedback.
-      reads_state:
-        - user_input
-      writes_state:
-        - normalized_feedback
-        - validation_status
-        - errors
-      metadata:
-        parameters:
-          required: true
-          min_length: 4
-```
-
-`operation_type`, `description`, and `metadata.parameters` are
-descriptive, requirement-derived metadata. They are available to validation and
-workflow UIs but are not executed by the graph runtime. This keeps one consistent
+`operation_type`, `description`, and `metadata.parameters` are descriptive,
+requirement-derived metadata. They are available to validation and workflow UIs
+but are not executed by the graph runtime. This keeps one consistent
 implementation path for input validation, routing calculations, custom algorithms,
 and every other deterministic node.
 
-For example, a scoring node uses the same shape:
-
-```yaml
-graph:
-  nodes:
-    - node_id: evaluate_feedback
-      node_type: deterministic
-      operation_type: feedback_scoring
-      description: Calculate urgency and policy-risk scores.
-      reads_state:
-        - normalized_feedback
-        - sentiment
-        - confidence
-      writes_state:
-        - urgency_score
-        - policy_risk_score
-      metadata:
-        parameters:
-          score_range:
-            minimum: 0
-            maximum: 100
-```
+Configure nodes, edges, conditional routing, and output mappings in `graph_config.yaml`.
 
 Configuration validation requires operation metadata and declared state fields
 for every deterministic node, plus an exact callable under the same node ID in
 `NODE_REGISTRY`. Each direct function returns a partial state update.
 
-Use direct edges for unconditional execution:
-
-```yaml
-graph:
-  edges:
-    - source: service_recovery_response
-      target: policy_guidance
-```
+Use direct edges for unconditional execution in `graph_config.yaml`.
 
 Use a state field and path map for ordinary conditional routing:
 
-```yaml
-graph:
-  conditional_edges:
-    - source: prepare_feedback
-      decision_field: validation_status
-      routes:
-        - route_key: valid
-          target: classify_sentiment
-        - route_key: invalid
-          target: finalize_output
-```
+Conditional edges use a `decision_field` referencing a state field, or a
+`ROUTER_REGISTRY` key when routing depends on multiple state fields.
 
-A conditional edge may use a `ROUTER_REGISTRY` key instead of
-`decision_field` when routing cannot be expressed through one state field:
+A registered router is ordinary testable Python and may evaluate several state
+fields.
 
-```yaml
-graph:
-  conditional_edges:
-    - source: evaluate_feedback
-      router: evaluate_feedback
-      routes:
-        - {route_key: appreciation, target: appreciation_response}
-        - {route_key: clarification, target: clarification_response}
-        - {route_key: service_recovery, target: service_recovery_response}
-        - {route_key: human_review, target: human_review}
-```
-
-The registered router is ordinary testable Python and may evaluate several state
-fields. Keep destinations in YAML so topology remains visible to configuration
+Keep all destinations in YAML so topology remains visible to configuration
 validation and workflow UIs. A node must not mix outgoing mechanisms.
 
-Use `Command(update=..., goto=...)` when one node must atomically update state and
-choose its next node. Declare every possible destination on that node so graph
-visualization and configuration validation still know the topology:
-
-```yaml
-graph:
-  nodes:
-    - node_id: approval_gate
-      node_type: deterministic
-      operation_type: approval_gate
-      description: Route an approval decision atomically.
-      reads_state:
-        - approval_status
-      writes_state:
-        - approval_status
-      command_destinations:
-        - approved_work
-        - rejected_response
-      metadata: {}
-```
-
-The `NODE_REGISTRY["approval_gate"]` callable returns
-`Command(update={...}, goto=...)`.
-Do not also give that source a direct or conditional outgoing route.
+Use `Command(update=..., goto=...)` when a node must atomically update state and
+choose its next destination. The corresponding `NODE_REGISTRY` callable returns
+the command with both update and destination. Declare all possible destinations in
+`command_destinations` so graph visualization and validation know the topology.
 
 Use `Send` only for dynamic fan-out, where the number of worker invocations is
-known at runtime rather than design time:
-
-```yaml
-graph:
-  conditional_edges:
-    - source: plan_work
-      router: plan_work_dispatch
-      send_destinations:
-        - worker
-```
-
-`ROUTER_REGISTRY["plan_work_dispatch"]` points to `dispatch_work`, which returns
-one `Send("worker", worker_input)` per work item.
-The declared destinations are used for validation; the router's returned `Send`
-objects carry the per-worker inputs.
+known at runtime rather than design time. The registered router returns one `Send`
+per work item; destinations declared in YAML are used for validation.
 
 Per-request dependencies and configuration belong in LangGraph runtime context,
 not persisted workflow state. Define default values under `runtime_context` and
@@ -370,14 +182,14 @@ Request:
 POST /ask
 Content-Type: application/json
 
-{"user_input": "The product is beautiful and I love it", "thread_id": "demo-1", "context": {"locale": "en-US"}}
+{"thread_id": "<thread-id>", "context": {"locale": "en-US"}}
 ```
 
 Response:
 
 ```json
 {
-  "thread_id": "demo-1",
+  "thread_id": "<thread-id>",
   "status": "completed",
   "final_response": "...",
   "interrupts": []
@@ -428,12 +240,6 @@ Common environment variables:
 ```bash
 uv sync --all-extras
 uv run latest_ai_development
-```
-
-Direct trigger:
-
-```bash
-uv run run_with_trigger '{"user_input":"The product is beautiful and I love it"}'
 ```
 
 ## Validation
