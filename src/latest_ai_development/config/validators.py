@@ -85,8 +85,18 @@ def _validate_connections_config() -> None:
             for key in ("category", "type")
         ):
             raise ValueError(f"Connection '{name}' requires connector.category and connector.type")
-        if not isinstance(connection.get("configuration"), Mapping):
+        config = connection.get("configuration")
+        if not isinstance(config, Mapping):
             raise ValueError(f"Connection '{name}' configuration must be a mapping")
+        # For Snowflake connections, validate authentication fields
+        if isinstance(connector, Mapping) and connector.get("type", "").upper() == "SNOWFLAKE":
+            auth = config.get("authentication")
+            if not isinstance(auth, Mapping):
+                raise ValueError(f"Snowflake connection '{name}' requires authentication field")
+            if not isinstance(auth.get("directPatToken"), str) or not auth.get("directPatToken", "").strip():
+                raise ValueError(f"Snowflake connection '{name}' authentication requires directPatToken field")
+            if not isinstance(auth.get("secret"), str) or not auth.get("secret", "").strip():
+                raise ValueError(f"Snowflake connection '{name}' authentication requires secret field")
 
 
 def _validate_tools_config() -> set[str]:
