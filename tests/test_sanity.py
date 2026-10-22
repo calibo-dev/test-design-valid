@@ -424,6 +424,54 @@ def test_agent_model_profile_overrides_and_fallback(monkeypatch):
     assert configured_fallbacks[0].model == "configured-fallback"
 
 
+def test_litellm_auth_uses_configured_secret(monkeypatch):
+    from latest_ai_development.llm import model_settings
+
+    captured = {}
+    secret_name = "litellm-secret"
+    monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
+        litellm_api_key="", litellm_api_key_secret=secret_name))
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
+    monkeypatch.setattr(model_settings, "_resolve_required_api_key", lambda **kwargs: (
+        captured.update(kwargs) or "offline-placeholder"))
+
+    model_settings.get_model_settings("litellm")
+    assert captured["secret_name"] == secret_name
+
+
+@pytest.mark.parametrize("required_field", ["auth", "api_base"])
+def test_litellm_requires_auth_and_api_base(monkeypatch, required_field):
+    from latest_ai_development.llm import model_settings
+
+    provider = dict(model_settings.get_models_config()["providers"]["litellm"])
+    provider.pop(required_field)
+    monkeypatch.setattr(model_settings, "get_models_config", lambda: {
+        "providers": {"litellm": provider}})
+    monkeypatch.setattr(model_settings, "get_settings", SimpleNamespace)
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
+
+    with pytest.raises(ValueError, match=required_field):
+        model_settings.get_model_settings("litellm")
+
+
+@pytest.mark.parametrize("primary_provider,fallback_provider", [
+    ("litellm", "openai"),
+    ("openai", "litellm"),
+])
+def test_litellm_fallback_is_rejected(primary_provider, fallback_provider):
+    providers = validators.get_models_config()["providers"]
+    with pytest.raises(ValueError, match="LiteLLM does not support fallback models"):
+        validators._validate_provider_model_section(
+            providers,
+            provider_name=primary_provider,
+            section_name="fallback",
+            section_cfg={
+                "provider": fallback_provider,
+                "chat_model": providers[fallback_provider]["chat_model"],
+            },
+        )
+
+
 def test_nested_agent_model_contract_validation(monkeypatch, isolated_state):
     import pytest
 

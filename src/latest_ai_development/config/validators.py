@@ -43,6 +43,8 @@ def _validate_provider_model_section(
         )
 
     fallback_provider = normalize_provider_name(section_cfg.get("provider") or provider_name)
+    if "litellm" in {normalize_provider_name(provider_name), fallback_provider}:
+        raise ValueError("LiteLLM does not support fallback models.")
     if fallback_provider not in providers:
         raise ValueError(
             f"Provider '{provider_name}' {section_name} references unknown provider "
@@ -239,6 +241,8 @@ def _validate_agents_config() -> None:
             if not isinstance(fallback, Mapping):
                 raise ValueError(f"Agent '{agent_id}' fallback must be a mapping or null")
             fallback_provider = normalize_provider_name(fallback.get("provider") or provider)
+            if "litellm" in {provider, fallback_provider}:
+                raise ValueError("LiteLLM does not support fallback models.")
             if fallback_provider not in providers:
                 raise ValueError(
                     f"Agent '{agent_id}' references unknown fallback provider '{fallback_provider}'"
@@ -713,6 +717,13 @@ def validate_configuration() -> None:
             raise ValueError(
                 f"Provider '{provider_name}' must define chat_model in models.yaml"
             )
+        if normalize_provider_name(provider_name) == "litellm":
+            for field in ("auth", "api_base"):
+                value = provider_config.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"LiteLLM must define non-empty {field} in models.yaml.")
+            if "fallback" in provider_config:
+                raise ValueError("LiteLLM does not support fallback models.")
         fallback_config = provider_config.get("fallback")
         if fallback_config:
             _validate_provider_model_section(

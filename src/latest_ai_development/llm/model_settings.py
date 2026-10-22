@@ -86,6 +86,8 @@ def _get_provider_section_config(
         raise ValueError(f"Provider '{provider}' fallback must be a mapping in models.yaml")
 
     fallback_provider = normalize_provider_name(fallback_cfg.get("provider") or provider)
+    if "litellm" in {provider, fallback_provider}:
+        raise ValueError("LiteLLM does not support fallback models.")
     merged_cfg = dict(fallback_cfg)
     merged_cfg.pop("provider", None)
     return fallback_provider, merged_cfg
@@ -196,14 +198,17 @@ def get_model_settings(
         extra["base_url"] = endpoint_settings["base_url"]
 
     elif resolved_provider == "litellm":
+        for field in ("auth", "api_base"):
+            value = provider_cfg.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"LiteLLM must define non-empty {field} in models.yaml.")
         api_key = _resolve_required_api_key(
             direct_value=settings.litellm_api_key,
-            secret_name=settings.litellm_api_key_secret
-            or provider_cfg.get("CONFIGURATION_NAME", ""),
+            secret_name=getattr(settings, provider_cfg["auth"].lower(), ""),
             secrets_manager=secrets_manager,
         )
         extra["api_key"] = api_key
-        extra["base_url"] = api_base or provider_cfg["api_base"]
+        extra["base_url"] = api_base or provider_cfg["api_base"].strip()
 
     elif resolved_provider == "ollama":
         extra["base_url"] = settings.ollama_base_url
@@ -245,7 +250,7 @@ def get_agent_model_settings(
         primary_config.get("provider"),
         model_name=primary_config.get("modelId", primary_config.get("model")),
         generation_defaults=primary_config.get("generationDefaults"),
-        api_base=primary_config.get("litellm_api_base"),
+        api_base=primary_config.get("api_base"),
     )
     if "fallback" not in model_config:
         return primary, get_fallback_model_settings(primary.provider)
@@ -254,6 +259,9 @@ def get_agent_model_settings(
         return primary, []
     if not isinstance(fallback, dict):
         raise ValueError("Agent fallback must be a mapping or null")
+    fallback_provider = normalize_provider_name(fallback.get("provider") or primary.provider)
+    if "litellm" in {primary.provider, fallback_provider}:
+        raise ValueError("LiteLLM does not support fallback models.")
     fallback_model = fallback.get("modelId", fallback.get("model"))
     if not isinstance(fallback_model, str) or not fallback_model.strip():
         raise ValueError("Agent model.fallback.modelId is required")
@@ -261,7 +269,7 @@ def get_agent_model_settings(
         fallback.get("provider") or primary.provider,
         model_name=fallback_model,
         generation_defaults=fallback.get("generationDefaults"),
-        api_base=fallback.get("litellm_api_base"),
+        api_base=fallback.get("api_base"),
     )]
 
 

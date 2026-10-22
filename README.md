@@ -411,8 +411,9 @@ Omitting `model.fallback` keeps the configured provider fallback. Set
 `model.fallback: null` to disable it for one agent. Legacy scalar `provider` and
 `model` entries remain supported.
 
-LiteLLM profiles may also define `litellm_api_base`.
-An omitted `LITELLM_API_KEY_SECRET` resolves to `models.yaml.providers.litellm.CONFIGURATION_NAME`.
+LiteLLM requires `auth` and `api_base` values in `models.yaml`; `auth` is the name of the environment variable containing secret name and `api_base` is the base URL.
+Agents using LiteLLM must omit `model.fallback` or set it to `null` as
+LiteLLM provider does not support fallback models.
 
 Common environment variables:
 
