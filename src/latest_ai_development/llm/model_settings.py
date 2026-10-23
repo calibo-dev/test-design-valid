@@ -100,6 +100,7 @@ def get_model_settings(
     model_name: str | None = None,
     generation_defaults: dict[str, Any] | None = None,
     api_base: str | None = None,
+    model_profile: str | None = None,
 ) -> ModelSettings:
     settings = get_settings()
     models_cfg = get_models_config()
@@ -114,6 +115,20 @@ def get_model_settings(
         provider=provider,
         section=section,
     )
+
+    if resolved_provider == "litellm" and section == "fallback":
+        raise ValueError("LiteLLM does not support model fallback")
+
+    profile_cfg: dict[str, Any] = {}
+    if resolved_provider == "litellm":
+        profiles = provider_cfg.get("models", {})
+        if not isinstance(profiles, dict):
+            raise ValueError("LiteLLM models must be a mapping in models.yaml")
+        profile_name = (model_profile or model_name or "").strip()
+        if profile_name in profiles:
+            profile_cfg = profiles[profile_name]
+            if not isinstance(profile_cfg, dict):
+                raise ValueError(f"LiteLLM model profile '{profile_name}' must be a mapping")
 
     resolved_model_name = str(
         (
@@ -130,7 +145,12 @@ def get_model_settings(
 
     if generation_defaults is not None and not isinstance(generation_defaults, dict):
         raise ValueError("generationDefaults must be a mapping when provided")
-    defaults = generation_defaults or {}
+    profile_defaults = profile_cfg.get("parameters", {})
+    if profile_defaults is None:
+        profile_defaults = {}
+    if not isinstance(profile_defaults, dict):
+        raise ValueError("LiteLLM model profile parameters must be a mapping")
+    defaults = {**profile_defaults, **(generation_defaults or {})}
     extra: dict[str, Any] = {}
     for source, target in (("presencePenalty", "presence_penalty"),
                            ("frequencyPenalty", "frequency_penalty")):
@@ -198,17 +218,29 @@ def get_model_settings(
         extra["base_url"] = endpoint_settings["base_url"]
 
     elif resolved_provider == "litellm":
-        for field in ("auth", "api_base"):
-            value = provider_cfg.get(field)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"LiteLLM must define non-empty {field} in models.yaml.")
+        auth_secret = (
+            getattr(settings, "litellm_api_key_secret", "")
+            or profile_cfg.get("auth")
+            or provider_cfg.get("auth")
+            or ""
+        )
+        resolved_base_url = (
+            api_base
+            or profile_cfg.get("litellm_api_base")
+            or provider_cfg.get("api_base")
+            or ""
+        )
+        if not isinstance(auth_secret, str) or not auth_secret.strip():
+            raise ValueError("LiteLLM model requires a non-empty auth secret name.")
+        if not isinstance(resolved_base_url, str) or not resolved_base_url.strip():
+            raise ValueError("LiteLLM model requires a non-empty litellm_api_base.")
         api_key = _resolve_required_api_key(
             direct_value=settings.litellm_api_key,
-            secret_name=getattr(settings, provider_cfg["auth"].lower(), ""),
+            secret_name=auth_secret,
             secrets_manager=secrets_manager,
         )
         extra["api_key"] = api_key
-        extra["base_url"] = api_base or provider_cfg["api_base"].strip()
+        extra["base_url"] = resolved_base_url.strip()
 
     elif resolved_provider == "ollama":
         extra["base_url"] = settings.ollama_base_url
@@ -250,7 +282,9 @@ def get_agent_model_settings(
         primary_config.get("provider"),
         model_name=primary_config.get("modelId", primary_config.get("model")),
         generation_defaults=primary_config.get("generationDefaults"),
-        api_base=primary_config.get("api_base"),
+        api_base=primary_config.get("api_base") or primary_config.get("litellm_api_base"),
+        model_profile=primary_config.get("litellm_model_profile")
+        or primary_config.get("profileName"),
     )
     if "fallback" not in model_config:
         return primary, get_fallback_model_settings(primary.provider)
@@ -269,7 +303,8 @@ def get_agent_model_settings(
         fallback.get("provider") or primary.provider,
         model_name=fallback_model,
         generation_defaults=fallback.get("generationDefaults"),
-        api_base=fallback.get("api_base"),
+        api_base=fallback.get("api_base") or fallback.get("litellm_api_base"),
+        model_profile=fallback.get("litellm_model_profile") or fallback.get("profileName"),
     )]
 
 

@@ -165,11 +165,21 @@ class LLMFactory:
             )
 
         if provider == "litellm":
+            kwargs = {
+                "model": model_settings.model,
+                "api_key": model_settings.extra.get("api_key"),
+                "base_url": model_settings.extra.get("base_url"),
+                "max_completion_tokens": model_settings.max_tokens,
+                "temperature": model_settings.temperature,
+                "top_p": model_settings.top_p,
+            }
+            kwargs.update({
+                key: model_settings.extra[key]
+                for key in ("presence_penalty", "frequency_penalty")
+                if key in model_settings.extra
+            })
             return ChatOpenAI(
-                model=model_settings.model,
-                api_key=model_settings.extra.get("api_key"),
-                base_url=model_settings.extra.get("base_url"),
-                max_completion_tokens=model_settings.max_tokens,
+                **kwargs,
             )
 
         if provider == "ollama":
