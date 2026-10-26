@@ -424,19 +424,17 @@ def test_agent_model_profile_overrides_and_fallback(monkeypatch):
     assert configured_fallbacks[0].model == "configured-fallback"
 
 
-def test_litellm_auth_uses_configured_secret(monkeypatch):
+def test_litellm_auth_reads_configured_environment_variable(monkeypatch):
     from latest_ai_development.llm import model_settings
 
-    captured = {}
     secret_name = "litellm-secret"
     monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
         litellm_api_key="", litellm_api_key_secret=secret_name))
     monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
-    monkeypatch.setattr(model_settings, "_resolve_required_api_key", lambda **kwargs: (
-        captured.update(kwargs) or "offline-placeholder"))
+    monkeypatch.setenv(secret_name, "environment-value")
 
-    model_settings.get_model_settings("litellm")
-    assert captured["secret_name"] == secret_name
+    settings = model_settings.get_model_settings("litellm")
+    assert settings.extra["api_key"] == "environment-value"
 
 
 def test_litellm_profile_resolves_gateway_and_response_format(monkeypatch):
@@ -459,6 +457,7 @@ def test_litellm_profile_resolves_gateway_and_response_format(monkeypatch):
     monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
         litellm_api_key="profile-key", litellm_api_key_secret=""))
     monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
+    monkeypatch.setenv("LITELLM_CONFIGURATION_DEMO_SECRET", "profile-key")
 
     primary, fallbacks = model_settings.get_agent_model_settings({
         "model": {"primary": {

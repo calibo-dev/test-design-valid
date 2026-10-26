@@ -236,11 +236,14 @@ def get_model_settings(
             raise ValueError("LiteLLM model requires a non-empty auth secret name.")
         if not isinstance(resolved_base_url, str) or not resolved_base_url.strip():
             raise ValueError("LiteLLM model requires a non-empty litellm_api_base.")
-        api_key = _resolve_required_api_key(
-            direct_value=settings.litellm_api_key,
-            secret_name=auth_secret,
-            secrets_manager=secrets_manager,
-        )
+        # LiteLLM ``auth`` is the name of an environment variable supplied by
+        # the deployment, not an AWS Secrets Manager key.  Reading it directly
+        # avoids requiring AWS credentials for LiteLLM configurations.
+        api_key = os.getenv(auth_secret.strip(), "").strip()
+        if not api_key:
+            raise ValueError(
+                f"LiteLLM auth environment variable '{auth_secret.strip()}' is not configured."
+            )
         extra["api_key"] = api_key
         extra["base_url"] = resolved_base_url.strip()
 
