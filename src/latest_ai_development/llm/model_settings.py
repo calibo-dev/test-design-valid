@@ -156,6 +156,8 @@ def get_model_settings(
                            ("frequencyPenalty", "frequency_penalty")):
         if source in defaults:
             extra[target] = defaults[source]
+    if defaults.get("responseFormat") is not None:
+        extra["response_format"] = defaults["responseFormat"]
 
     if resolved_provider == "openai":
         api_key = _resolve_required_api_key(

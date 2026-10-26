@@ -178,6 +178,10 @@ class LLMFactory:
                 for key in ("presence_penalty", "frequency_penalty")
                 if key in model_settings.extra
             })
+            if "response_format" in model_settings.extra:
+                kwargs["model_kwargs"] = {
+                    "response_format": model_settings.extra["response_format"]
+                }
             return ChatOpenAI(
                 **kwargs,
             )

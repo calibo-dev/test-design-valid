@@ -439,6 +439,46 @@ def test_litellm_auth_uses_configured_secret(monkeypatch):
     assert captured["secret_name"] == secret_name
 
 
+def test_litellm_profile_resolves_gateway_and_response_format(monkeypatch):
+    from latest_ai_development.llm import llm_factory, model_settings
+
+    monkeypatch.setattr(model_settings, "get_models_config", lambda: {
+        "providers": {"litellm": {"models": {
+            "OpenAI-LLM-model-profile": {
+                "config_name": "LiteLLM-Configuration-Demo",
+                "auth": "LITELLM_CONFIGURATION_DEMO_SECRET",
+                "litellm_api_base": "https://gateway.example",
+                "parameters": {
+                    "temperature": 0.3,
+                    "topP": 0.3,
+                    "maxOutputTokens": 128000,
+                    "responseFormat": "text",
+                },
+            }
+        }}}})
+    monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
+        litellm_api_key="profile-key", litellm_api_key_secret=""))
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
+
+    primary, fallbacks = model_settings.get_agent_model_settings({
+        "model": {"primary": {
+            "provider": "LiteLLM",
+            "modelId": "OpenAI-LLM-model-profile",
+            "generationDefaults": {},
+        }, "fallback": None}
+    })
+    assert fallbacks == []
+    assert primary.model == "OpenAI-LLM-model-profile"
+    assert primary.extra["base_url"] == "https://gateway.example"
+    assert primary.extra["response_format"] == "text"
+
+    captured = {}
+    monkeypatch.setattr(llm_factory, "ChatOpenAI", lambda **kwargs: captured.update(kwargs))
+    llm_factory.LLMFactory().create(primary)
+    assert captured["base_url"] == "https://gateway.example"
+    assert captured["model_kwargs"] == {"response_format": "text"}
+
+
 @pytest.mark.parametrize("required_field", ["auth", "api_base"])
 def test_litellm_requires_auth_and_api_base(monkeypatch, required_field):
     from latest_ai_development.llm import model_settings

@@ -37,6 +37,18 @@ providers:
     api_base: https://ai-gateway.devtools.ibdp.calibo.com
     auth: LITELLM_API_KEY_SECRET
     max_tokens: 4000
+    models:
+      OpenAI-LLM-model-profile:
+        config_name: LiteLLM-Configuration-Demo
+        auth: LITELLM_CONFIGURATION_DEMO_SECRET
+        litellm_api_base: https://ai-gateway.devtools.ibdp.calibo.com
+        parameters:
+          temperature: 0.3
+          topP: 0.3
+          maxOutputTokens: 128000
+          presencePenalty: 0
+          frequencyPenalty: 0
+          responseFormat: text
 
   ollama:
     chat_model: llama3
