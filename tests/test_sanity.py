@@ -428,13 +428,16 @@ def test_litellm_auth_reads_configured_environment_variable(monkeypatch):
     from latest_ai_development.llm import model_settings
 
     secret_name = "litellm-secret"
+    provider = model_settings.get_models_config()["providers"]["litellm"]
+    profile_name, profile = next(iter(provider["models"].items()))
     monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
-        litellm_api_key="", litellm_api_key_secret=secret_name))
-    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
-    monkeypatch.setenv(secret_name, "environment-value")
+        litellm_api_key="", litellm_api_key_secret=""))
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: SimpleNamespace(
+        get_secret=lambda name: "sk-virtual-key" if name == secret_name else None))
+    monkeypatch.setenv(profile["auth"], secret_name)
 
-    settings = model_settings.get_model_settings("litellm")
-    assert settings.extra["api_key"] == "environment-value"
+    settings = model_settings.get_model_settings("litellm", model_name=profile_name)
+    assert settings.extra["api_key"] == "sk-virtual-key"
 
 
 def test_litellm_profile_resolves_gateway_and_response_format(monkeypatch):
@@ -478,19 +481,22 @@ def test_litellm_profile_resolves_gateway_and_response_format(monkeypatch):
     assert captured["model_kwargs"] == {"response_format": "text"}
 
 
-@pytest.mark.parametrize("required_field", ["auth", "api_base"])
+@pytest.mark.parametrize("required_field", ["auth", "litellm_api_base"])
 def test_litellm_requires_auth_and_api_base(monkeypatch, required_field):
     from latest_ai_development.llm import model_settings
 
     provider = dict(model_settings.get_models_config()["providers"]["litellm"])
-    provider.pop(required_field)
+    profile_name, profile = next(iter(provider["models"].items()))
+    profile = dict(profile)
+    profile.pop(required_field)
+    provider["models"] = {profile_name: profile}
     monkeypatch.setattr(model_settings, "get_models_config", lambda: {
         "providers": {"litellm": provider}})
     monkeypatch.setattr(model_settings, "get_settings", SimpleNamespace)
     monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
 
     with pytest.raises(ValueError, match=required_field):
-        model_settings.get_model_settings("litellm")
+        model_settings.get_model_settings("litellm", model_name=profile_name)
 
 
 @pytest.mark.parametrize("primary_provider,fallback_provider", [
