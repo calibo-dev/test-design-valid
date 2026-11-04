@@ -169,19 +169,7 @@ class LLMFactory:
                 "model": model_settings.model,
                 "api_key": model_settings.extra.get("api_key"),
                 "base_url": model_settings.extra.get("base_url"),
-                "max_completion_tokens": model_settings.max_tokens,
-                "temperature": model_settings.temperature,
-                "top_p": model_settings.top_p,
             }
-            kwargs.update({
-                key: model_settings.extra[key]
-                for key in ("presence_penalty", "frequency_penalty")
-                if key in model_settings.extra
-            })
-            if "response_format" in model_settings.extra:
-                kwargs["model_kwargs"] = {
-                    "response_format": model_settings.extra["response_format"]
-                }
             return ChatOpenAI(
                 **kwargs,
             )

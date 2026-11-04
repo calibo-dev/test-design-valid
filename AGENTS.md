@@ -22,11 +22,20 @@ runtime infrastructure.
   `generationDefaults` (`temperature`, `topP`, `maxOutputTokens`, and OpenAI
   `presencePenalty`/`frequencyPenalty`). An omitted fallback uses provider
   configuration; explicit `model.fallback: null` disables fallback for that agent.
-  An omitted primary provider resolves to `models.yaml.default_provider`; fallback
-  inherits the primary provider. Legacy scalar provider/model entries remain valid.
-  LiteLLM requires `auth` and `api_base` values in `models.yaml`; `auth` is the name of the environment variable containing secret name and `api_base` is the base URL.
-  Agents using LiteLLM must omit `model.fallback` or set it to `null` as
-  LiteLLM provider does not support fallback models.
+  `PROVIDER`, when set, selects the runtime provider and overrides agent YAML.
+  When unset, an omitted primary provider resolves to `models.yaml.default_provider`.
+  Fallback inherits the primary provider. Legacy scalar provider/model entries remain valid.
+  For LiteLLM, set `PROVIDER=LITELLM`. Each model alias has a registry entry under
+  `providers.litellm.models` with `config_name`, `auth`, and `litellm_api_base`.
+  Copy normalized auth unchanged; it names
+  an environment variable containing the secret-store secret name. That reference
+  takes priority over API_KEY_SECRET, then LITELLM_API_KEY_SECRET when the generic
+  reference is absent. Do not use direct LITELLM_API_KEY credentials.
+  All LiteLLM generation settings are gateway-managed. Profile maxOutputTokens
+  describes capacity, not a runtime override. Do not forward token limits,
+  sampling, penalties or response-format overrides, or substitute provider defaults.
+  Pass only the model alias, gateway base URL and retrieved API key to ChatOpenAI.
+  Agents using LiteLLM must omit model.fallback or set it to null.
 - `src/latest_ai_development/config/tools.yaml` owns tool factories and behavior.
 - `src/latest_ai_development/config/connection.yml` owns named connection settings.
 - `src/latest_ai_development/config/settings.py` owns generic named-connection resolution.

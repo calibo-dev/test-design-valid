@@ -213,8 +213,10 @@ and optional `model.fallback` sections in `config/agents.yaml`, matching the
 LangChain stage model structure. Each supplied section requires `modelId` and
 accepts optional `provider` and `generationDefaults`.
 
-An omitted primary provider uses `models.yaml.default_provider`; a fallback
-inherits the primary provider unless it supplies its own. Generation overrides
+Set `PROVIDER` to select the runtime provider for the whole workflow; it
+overrides agent YAML provider values. When unset, existing agent/provider YAML
+defaults continue to apply. A fallback inherits the primary provider unless it
+supplies its own. Generation overrides
 support `temperature`, `topP`, and `maxOutputTokens`, plus `presencePenalty` and
 `frequencyPenalty` for OpenAI. Other profile fields are accepted as metadata;
 they do not configure runtime safety or structured output.
@@ -223,14 +225,42 @@ Omitting `model.fallback` keeps the configured provider fallback. Set
 `model.fallback: null` to disable it for one agent. Legacy scalar `provider` and
 `model` entries remain supported.
 
-LiteLLM requires `auth` and `api_base` values in `models.yaml`; `auth` is the name of the environment variable containing secret name and `api_base` is the base URL.
-Agents using LiteLLM must omit `model.fallback` or set it to `null` as
-LiteLLM provider does not support fallback models.
+For LiteLLM, set `PROVIDER=LITELLM` and configure each gateway alias in
+`providers.litellm.models` in `config/models.yaml`:
+
+```yaml
+providers:
+  litellm:
+    models:
+      OpenAI-Test-Model-9:
+        config_name: LiteLLM-Configuration-Demo
+        auth: LiteLLM_Configuration_Demo_SECRET
+        litellm_api_base: https://ai-gateway.devtools.ibdp.calibo.com
+        parameters: {}
+```
+
+Set `LiteLLM_Configuration_Demo_SECRET` in the environment to the secret-store
+secret name. This reference is copied unchanged from the normalized model
+profile. The API key is retrieved through the configured secret manager.
+If that environment reference is unset or empty, `API_KEY_SECRET` is used;
+when `API_KEY_SECRET` is absent, `LITELLM_API_KEY_SECRET` is the fallback.
+A selected secret lookup failure does not try another credential.
+`LITELLM_API_KEY` is not used as a direct-key override.
+
+LiteLLM generation settings are managed by the gateway profile. Profile
+`maxOutputTokens` describes model capacity and is not a runtime override.
+Temperature, top-p, token limits, penalties and response-format overrides are
+not forwarded; provider defaults are not substituted. Only the exact model
+alias, gateway base URL and retrieved API key are passed to ChatOpenAI.
+LiteLLM does not support fallback models; omit agent fallback or set it to null.
 
 Common environment variables:
 
+- `PROVIDER`: runtime provider override, for example `LITELLM` or `OPENAI`.
+- `API_KEY_SECRET`, `LITELLM_API_KEY_SECRET`: LiteLLM secret-name fallbacks.
+
 - `OPENAI_API_KEY`, `ANTHROPICAI_API_KEY`, `GEMINIAI_API_KEY`,
-  `BEDROCK_AI_API_KEY`, `MICROSOFT_FOUNDRY_AI_API_KEY`, or `LITELLM_API_KEY`.
+  `BEDROCK_AI_API_KEY`, or `MICROSOFT_FOUNDRY_AI_API_KEY`.
 - `CLOUD_PROVIDER`: empty for local mode, `AWS`, or `AZURE`.
 - `AZURE_KEY_VAULT_URL` and `AWS_REGION`.
 - `AWS_REGION_NAME`: Amazon Bedrock model region.

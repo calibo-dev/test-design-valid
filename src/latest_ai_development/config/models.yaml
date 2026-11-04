@@ -36,7 +36,6 @@ providers:
     chat_model: us.amazon.nova-2-lite-v1:0
     api_base: https://ai-gateway.devtools.ibdp.calibo.com
     auth: LITELLM_API_KEY_SECRET
-    max_tokens: 4000
 
   ollama:
     chat_model: llama3

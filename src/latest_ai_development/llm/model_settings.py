@@ -16,9 +16,9 @@ from latest_ai_development.secrets_manager import SecretsManager
 class ModelSettings:
     provider: str
     model: str
-    temperature: float
-    top_p: float
-    max_tokens: int
+    temperature: float | None
+    top_p: float | None
+    max_tokens: int | None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -107,7 +107,7 @@ def get_model_settings(
     secrets_manager = SecretsManager()
 
     provider = normalize_provider_name(
-        provider_name or models_cfg.get("default_provider")
+        getattr(settings, "provider", "") or provider_name or models_cfg.get("default_provider")
     )
     providers = models_cfg.get("providers", {})
     resolved_provider, provider_cfg = _get_provider_section_config(
@@ -152,12 +152,13 @@ def get_model_settings(
         raise ValueError("LiteLLM model profile parameters must be a mapping")
     defaults = {**profile_defaults, **(generation_defaults or {})}
     extra: dict[str, Any] = {}
-    for source, target in (("presencePenalty", "presence_penalty"),
-                           ("frequencyPenalty", "frequency_penalty")):
-        if source in defaults:
-            extra[target] = defaults[source]
-    if defaults.get("responseFormat") is not None:
-        extra["response_format"] = defaults["responseFormat"]
+    if resolved_provider != "litellm":
+        for source, target in (("presencePenalty", "presence_penalty"),
+                               ("frequencyPenalty", "frequency_penalty")):
+            if source in defaults:
+                extra[target] = defaults[source]
+        if defaults.get("responseFormat") is not None:
+            extra["response_format"] = defaults["responseFormat"]
 
     if resolved_provider == "openai":
         api_key = _resolve_required_api_key(
@@ -235,15 +236,15 @@ def get_model_settings(
             raise ValueError("LiteLLM model requires a non-empty auth secret name.")
         if not isinstance(resolved_base_url, str) or not resolved_base_url.strip():
             raise ValueError("LiteLLM model requires a non-empty litellm_api_base.")
-        # LiteLLM ``auth`` is the name of an environment variable supplied by
-        # the deployment, not an AWS Secrets Manager key.  Reading it directly
-        # avoids requiring AWS credentials for LiteLLM configurations.
+        # auth references an environment variable holding the secret-store name.
+        # Preserve profile-first lookup and the same global fallbacks as CrewAI.
+        generic_secret = getattr(settings, "api_key_secret", None)
         secret_name = (
-            settings.litellm_api_key_secret
-            or os.getenv(auth.strip(), "")
+            os.getenv(auth.strip(), "")
+            or (generic_secret if generic_secret is not None else settings.litellm_api_key_secret)
         )
         api_key = _resolve_required_api_key(
-            direct_value=settings.litellm_api_key,
+            direct_value="",
             secret_name=secret_name,
             secrets_manager=secrets_manager,
         )
@@ -258,6 +259,17 @@ def get_model_settings(
         raise ValueError(
             f"Unsupported provider '{resolved_provider}'. "
             f"Supported providers: {supported_providers}"
+        )
+
+    if resolved_provider == "litellm":
+        # Profile token limits describe capacity; the gateway owns generation settings.
+        return ModelSettings(
+            provider=resolved_provider,
+            model=resolved_model_name,
+            temperature=None,
+            top_p=None,
+            max_tokens=None,
+            extra=extra,
         )
 
     return ModelSettings(

@@ -424,79 +424,187 @@ def test_agent_model_profile_overrides_and_fallback(monkeypatch):
     assert configured_fallbacks[0].model == "configured-fallback"
 
 
-def test_litellm_auth_reads_configured_environment_variable(monkeypatch):
+@pytest.fixture
+def litellm_models(monkeypatch):
     from latest_ai_development.llm import model_settings
 
-    secret_name = "litellm-secret"
-    provider = model_settings.get_models_config()["providers"]["litellm"]
-    profile_name, profile = next(iter(provider["models"].items()))
+    models = {
+        "default_provider": "litellm", "default_model": "OpenAI-Test-Model-9",
+        "providers": {"litellm": {
+            "temperature": 0.9, "top_p": 0.9, "max_tokens": 4000,
+            "models": {"OpenAI-Test-Model-9": {
+                "config_name": "LiteLLM-Configuration-Demo",
+                "auth": "LiteLLM_Configuration_Demo_SECRET",
+                "litellm_api_base": "https://gateway.example/v1",
+                "parameters": {},
+            }},
+        }},
+    }
+    monkeypatch.setattr(model_settings, "get_models_config", lambda: models)
     monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
-        litellm_api_key="", litellm_api_key_secret=""))
+        provider="", api_key_secret=None, litellm_api_key_secret=""))
     monkeypatch.setattr(model_settings, "SecretsManager", lambda: SimpleNamespace(
-        get_secret=lambda name: "sk-virtual-key" if name == secret_name else None))
-    monkeypatch.setenv(profile["auth"], secret_name)
-
-    settings = model_settings.get_model_settings("litellm", model_name=profile_name)
-    assert settings.extra["api_key"] == "sk-virtual-key"
+        get_secret=lambda name: "synthetic-key"))
+    monkeypatch.setenv("LiteLLM_Configuration_Demo_SECRET", "profile-secret")
+    return models
 
 
-def test_litellm_profile_resolves_gateway_and_response_format(monkeypatch):
+def test_litellm_auth_reads_configured_environment_variable(monkeypatch, litellm_models):
+    from latest_ai_development.llm import model_settings
+
+    lookups = []
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: SimpleNamespace(
+        get_secret=lambda name: lookups.append(name) or "synthetic-key"))
+    settings = model_settings.get_model_settings("litellm", model_name="OpenAI-Test-Model-9")
+    assert settings.extra["api_key"] == "synthetic-key"
+    assert lookups == ["profile-secret"]
+
+
+@pytest.mark.parametrize("output_limit", [None, 0, 128000])
+def test_litellm_profile_ignores_all_generation_overrides(
+    monkeypatch, litellm_models, output_limit
+):
     from latest_ai_development.llm import llm_factory, model_settings
 
-    monkeypatch.setattr(model_settings, "get_models_config", lambda: {
-        "providers": {"litellm": {"models": {
-            "OpenAI-LLM-model-profile": {
-                "config_name": "LiteLLM-Configuration-Demo",
-                "auth": "LITELLM_CONFIGURATION_DEMO_SECRET",
-                "litellm_api_base": "https://gateway.example",
-                "parameters": {
-                    "temperature": 0.3,
-                    "topP": 0.3,
-                    "maxOutputTokens": 128000,
-                    "responseFormat": "text",
-                },
-            }
-        }}}})
-    monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
-        litellm_api_key="profile-key", litellm_api_key_secret=""))
-    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
-    monkeypatch.setenv("LITELLM_CONFIGURATION_DEMO_SECRET", "profile-key")
-
+    profile = litellm_models["providers"]["litellm"]["models"]["OpenAI-Test-Model-9"]
+    profile["parameters"] = {
+        "temperature": 0.3, "topP": 0.3, "maxOutputTokens": output_limit,
+        "presencePenalty": 0.2, "frequencyPenalty": 0.1,
+        "responseFormat": {"type": "json_object"},
+    }
     primary, fallbacks = model_settings.get_agent_model_settings({
         "model": {"primary": {
-            "provider": "LiteLLM",
-            "modelId": "OpenAI-LLM-model-profile",
+            "provider": "LiteLLM", "modelId": "OpenAI-Test-Model-9",
             "generationDefaults": {},
         }, "fallback": None}
     })
     assert fallbacks == []
-    assert primary.model == "OpenAI-LLM-model-profile"
-    assert primary.extra["base_url"] == "https://gateway.example"
-    assert primary.extra["response_format"] == "text"
-
+    assert primary.temperature is None
+    assert primary.top_p is None
+    assert primary.max_tokens is None
     captured = {}
     monkeypatch.setattr(llm_factory, "ChatOpenAI", lambda **kwargs: captured.update(kwargs))
     llm_factory.LLMFactory().create(primary)
-    assert captured["base_url"] == "https://gateway.example"
-    assert captured["model_kwargs"] == {"response_format": "text"}
+    expected = dict(model="OpenAI-Test-Model-9", api_key="synthetic-key",
+                    base_url="https://gateway.example/v1")
+    assert captured == expected
+
+
+@pytest.mark.parametrize("output_limit", [None, 0, 512])
+def test_litellm_gateway_request_uses_alias_without_generation_overrides(
+    monkeypatch, litellm_models, output_limit
+):
+    import json
+
+    import httpx
+    from langchain_openai import ChatOpenAI
+    from langsmith import tracing_context
+
+    from latest_ai_development.llm import llm_factory, model_settings
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={
+            "id": "mock-completion", "object": "chat.completion", "created": 0,
+            "model": "OpenAI-Test-Model-9",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "Hardware"}}],
+        })
+
+    primary = model_settings.get_model_settings(
+        "litellm", model_name="OpenAI-Test-Model-9",
+        generation_defaults={"maxOutputTokens": output_limit, "temperature": 0.7,
+                             "topP": 0.8, "responseFormat": {"type": "json_object"}},
+    )
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(llm_factory, "ChatOpenAI", lambda **kwargs: ChatOpenAI(
+            http_client=client, **kwargs))
+        with tracing_context(enabled=False):
+            result = llm_factory.LLMFactory().create(primary).invoke("Classify a broken screen")
+    assert result.content == "Hardware"
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://gateway.example/v1/chat/completions"
+    body = json.loads(requests[0].content)
+    assert body["model"] == "OpenAI-Test-Model-9"
+    for field in (
+        "temperature", "top_p", "presence_penalty", "frequency_penalty", "response_format"
+    ):
+        assert field not in body
+    assert "max_completion_tokens" not in body
+    assert "max_tokens" not in body
 
 
 @pytest.mark.parametrize("required_field", ["auth", "litellm_api_base"])
-def test_litellm_requires_auth_and_api_base(monkeypatch, required_field):
+def test_litellm_requires_auth_and_api_base(monkeypatch, litellm_models, required_field):
     from latest_ai_development.llm import model_settings
 
-    provider = dict(model_settings.get_models_config()["providers"]["litellm"])
-    profile_name, profile = next(iter(provider["models"].items()))
-    profile = dict(profile)
+    profile = litellm_models["providers"]["litellm"]["models"]["OpenAI-Test-Model-9"]
     profile.pop(required_field)
-    provider["models"] = {profile_name: profile}
-    monkeypatch.setattr(model_settings, "get_models_config", lambda: {
-        "providers": {"litellm": provider}})
-    monkeypatch.setattr(model_settings, "get_settings", SimpleNamespace)
-    monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
-
     with pytest.raises(ValueError, match=required_field):
-        model_settings.get_model_settings("litellm", model_name=profile_name)
+        model_settings.get_model_settings("litellm", model_name="OpenAI-Test-Model-9")
+
+
+@pytest.mark.parametrize("profile_secret,generic_secret,global_secret,expected", [
+    ("profile-secret", "generic-secret", "global-secret", "profile-secret"),
+    ("", "generic-secret", "global-secret", "generic-secret"),
+    ("", None, "global-secret", "global-secret"),
+    ("", "", "global-secret", None),
+])
+def test_litellm_secret_precedence_and_fallbacks(
+    monkeypatch, litellm_models, profile_secret, generic_secret, global_secret, expected
+):
+    from latest_ai_development.llm import model_settings
+
+    lookups = []
+    monkeypatch.setenv("LiteLLM_Configuration_Demo_SECRET", profile_secret)
+    monkeypatch.setenv("LITELLM_API_KEY", "unused-direct-key")
+    monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
+        provider="", api_key_secret=generic_secret, litellm_api_key_secret=global_secret))
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: SimpleNamespace(
+        get_secret=lambda name: lookups.append(name) or "synthetic-key"))
+    if expected is None:
+        with pytest.raises(ValueError, match="API key not configured"):
+            model_settings.get_model_settings("litellm", model_name="OpenAI-Test-Model-9")
+        assert lookups == []
+    else:
+        assert model_settings.get_model_settings(
+            "litellm", model_name="OpenAI-Test-Model-9").extra["api_key"] == "synthetic-key"
+        assert lookups == [expected]
+
+
+def test_litellm_selected_secret_failure_does_not_try_global_fallback(monkeypatch, litellm_models):
+    from latest_ai_development.llm import model_settings
+
+    lookups = []
+    monkeypatch.setattr(model_settings, "get_settings", lambda: SimpleNamespace(
+        provider="", api_key_secret="generic-secret", litellm_api_key_secret="global-secret"))
+    monkeypatch.setattr(model_settings, "SecretsManager", lambda: SimpleNamespace(
+        get_secret=lambda name: lookups.append(name)))
+    with pytest.raises(ValueError, match="API key not configured"):
+        model_settings.get_model_settings("litellm", model_name="OpenAI-Test-Model-9")
+    assert lookups == ["profile-secret"]
+
+
+def test_provider_environment_overrides_agent_yaml_and_validation(monkeypatch, litellm_models):
+    from copy import deepcopy
+
+    from latest_ai_development.llm import model_settings
+
+    agent = deepcopy(next(iter(validators.get_agents_config()["agents"].values())))
+    agent["model"] = {"primary": {"provider": "openai", "modelId": "OpenAI-Test-Model-9"},
+                      "fallback": None}
+    environment_settings = SimpleNamespace(
+        provider="LITELLM", api_key_secret=None, litellm_api_key_secret="")
+    monkeypatch.setattr(model_settings, "get_settings", lambda: environment_settings)
+    monkeypatch.setattr(validators, "get_settings", lambda: environment_settings)
+    monkeypatch.setattr(validators, "get_models_config", lambda: litellm_models)
+    monkeypatch.setattr(validators, "get_agents_config", lambda: {"agents": {"Responder": agent}})
+    primary, fallbacks = model_settings.get_agent_model_settings(agent)
+    assert primary.provider == "litellm"
+    assert fallbacks == []
+    validators._validate_agents_config()
 
 
 @pytest.mark.parametrize("primary_provider,fallback_provider", [

@@ -68,7 +68,9 @@ def _validate_litellm_profile(
         raise ValueError(f"Agent '{agent_id}' requires LiteLLM models in models.yaml")
     profile = profiles.get(profile_name)
     if not isinstance(profile, Mapping):
-        raise ValueError(f"Agent '{agent_id}' references unknown LiteLLM model profile '{profile_name}'")
+        raise ValueError(
+            f"Agent '{agent_id}' references unknown LiteLLM model profile '{profile_name}'"
+        )
     for field_name in ("config_name", "litellm_api_base", "auth"):
         value = profile.get(field_name)
         if not isinstance(value, str) or not value.strip():
@@ -122,10 +124,15 @@ def _validate_connections_config() -> None:
             auth = config.get("authentication")
             if not isinstance(auth, Mapping):
                 raise ValueError(f"Snowflake connection '{name}' requires authentication field")
-            if not isinstance(auth.get("directPatToken"), str) or not auth.get("directPatToken", "").strip():
-                raise ValueError(f"Snowflake connection '{name}' authentication requires directPatToken field")
+            if (not isinstance(auth.get("directPatToken"), str)
+                    or not auth.get("directPatToken", "").strip()):
+                raise ValueError(
+                    f"Snowflake connection '{name}' authentication requires directPatToken field"
+                )
             if not isinstance(auth.get("secret"), str) or not auth.get("secret", "").strip():
-                raise ValueError(f"Snowflake connection '{name}' authentication requires secret field")
+                raise ValueError(
+                    f"Snowflake connection '{name}' authentication requires secret field"
+                )
 
 
 def _validate_tools_config() -> set[str]:
@@ -251,7 +258,8 @@ def _validate_agents_config() -> None:
             primary_config = agent_config
             model_config = agent_config
         provider = normalize_provider_name(
-            primary_config.get("provider") or models_config.get("default_provider")
+            getattr(get_settings(), "provider", "")
+            or primary_config.get("provider") or models_config.get("default_provider")
         )
         if not provider or provider not in providers:
             raise ValueError(f"Agent '{agent_id}' references unknown provider '{provider}'")
