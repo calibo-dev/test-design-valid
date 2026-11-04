@@ -27,8 +27,10 @@ runtime infrastructure.
   Fallback inherits the primary provider. Legacy scalar provider/model entries remain valid.
   For LiteLLM, set `PROVIDER=LITELLM`. Each model alias has a registry entry under
   `providers.litellm.models` with `config_name`, `auth`, and `litellm_api_base`.
-  Copy normalized auth unchanged; it names
-  an environment variable containing the secret-store secret name. That reference
+  The coding payload converter reads model.primary.aiGatewayConfigDetail.name
+  to produce config_name and auth. Copy those normalized values unchanged; do not
+  derive them in the template. auth names an environment variable containing
+  the secret-store secret name. That reference
   takes priority over API_KEY_SECRET, then LITELLM_API_KEY_SECRET when the generic
   reference is absent. Do not use direct LITELLM_API_KEY credentials.
   All LiteLLM generation settings are gateway-managed. Profile maxOutputTokens

@@ -239,6 +239,11 @@ providers:
         parameters: {}
 ```
 
+The coding payload converter reads `model.primary.aiGatewayConfigDetail.name`
+and produces `config_name` and `auth`. For `LiteLLM-Configuration-Demo`, these
+are `LiteLLM-Configuration-Demo` and `LiteLLM_Configuration_Demo_SECRET`.
+The template consumes these normalized fields; it does not parse raw model profiles.
+
 Set `LiteLLM_Configuration_Demo_SECRET` in the environment to the secret-store
 secret name. This reference is copied unchanged from the normalized model
 profile. The API key is retrieved through the configured secret manager.
