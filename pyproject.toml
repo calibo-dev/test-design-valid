@@ -34,7 +34,8 @@ dependencies = [
   "httpx>=0.27.0",
 
   # Compatibility utilities
-  "typing-extensions>=4.12.0"
+  "typing-extensions>=4.12.0",
+  "langchain-litellm>=0.11.2",
 ]
 
 [project.optional-dependencies]
