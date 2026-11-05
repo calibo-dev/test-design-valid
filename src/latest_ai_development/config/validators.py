@@ -43,12 +43,43 @@ def _validate_provider_model_section(
         )
 
     fallback_provider = normalize_provider_name(section_cfg.get("provider") or provider_name)
+    if "litellm" in {normalize_provider_name(provider_name), fallback_provider}:
+        raise ValueError("LiteLLM does not support fallback models.")
     if fallback_provider not in providers:
         raise ValueError(
             f"Provider '{provider_name}' {section_name} references unknown provider "
             f"'{fallback_provider}'"
         )
 
+
+def _validate_litellm_profile(
+    provider_config: Mapping[str, object],
+    *,
+    agent_id: str,
+    primary_config: Mapping[str, object],
+) -> None:
+    profile_name = (
+        primary_config.get("litellm_model_profile")
+        or primary_config.get("profileName")
+        or primary_config.get("modelId", primary_config.get("model"))
+    )
+    profiles = provider_config.get("models")
+    if not isinstance(profiles, Mapping):
+        raise ValueError(f"Agent '{agent_id}' requires LiteLLM models in models.yaml")
+    profile = profiles.get(profile_name)
+    if not isinstance(profile, Mapping):
+        raise ValueError(
+            f"Agent '{agent_id}' references unknown LiteLLM model profile '{profile_name}'"
+        )
+    for field_name in ("config_name", "litellm_api_base", "auth"):
+        value = profile.get(field_name)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(
+                f"LiteLLM model profile '{profile_name}' requires non-empty {field_name}"
+            )
+    parameters = profile.get("parameters", {})
+    if parameters is not None and not isinstance(parameters, Mapping):
+        raise ValueError(f"LiteLLM model profile '{profile_name}' parameters must be a mapping")
 
 def _resolve_reference(reference: str) -> Any:
     module_path, separator, attribute_path = reference.partition(":")
@@ -93,10 +124,15 @@ def _validate_connections_config() -> None:
             auth = config.get("authentication")
             if not isinstance(auth, Mapping):
                 raise ValueError(f"Snowflake connection '{name}' requires authentication field")
-            if not isinstance(auth.get("directPatToken"), str) or not auth.get("directPatToken", "").strip():
-                raise ValueError(f"Snowflake connection '{name}' authentication requires directPatToken field")
+            if (not isinstance(auth.get("directPatToken"), str)
+                    or not auth.get("directPatToken", "").strip()):
+                raise ValueError(
+                    f"Snowflake connection '{name}' authentication requires directPatToken field"
+                )
             if not isinstance(auth.get("secret"), str) or not auth.get("secret", "").strip():
-                raise ValueError(f"Snowflake connection '{name}' authentication requires secret field")
+                raise ValueError(
+                    f"Snowflake connection '{name}' authentication requires secret field"
+                )
 
 
 def _validate_tools_config() -> set[str]:
@@ -222,11 +258,18 @@ def _validate_agents_config() -> None:
             primary_config = agent_config
             model_config = agent_config
         provider = normalize_provider_name(
-            primary_config.get("provider") or models_config.get("default_provider")
+            getattr(get_settings(), "provider", "")
+            or primary_config.get("provider") or models_config.get("default_provider")
         )
         if not provider or provider not in providers:
             raise ValueError(f"Agent '{agent_id}' references unknown provider '{provider}'")
         provider_config = providers.get(provider, {})
+        if provider == "litellm" and isinstance(provider_config, Mapping):
+            _validate_litellm_profile(
+                provider_config,
+                agent_id=agent_id,
+                primary_config=primary_config,
+            )
         model = (
             primary_config.get("modelId", primary_config.get("model"))
             or (
@@ -249,6 +292,8 @@ def _validate_agents_config() -> None:
             if not isinstance(fallback, Mapping):
                 raise ValueError(f"Agent '{agent_id}' fallback must be a mapping or null")
             fallback_provider = normalize_provider_name(fallback.get("provider") or provider)
+            if "litellm" in {provider, fallback_provider}:
+                raise ValueError("LiteLLM does not support fallback models.")
             if fallback_provider not in providers:
                 raise ValueError(
                     f"Agent '{agent_id}' references unknown fallback provider '{fallback_provider}'"
@@ -717,7 +762,13 @@ def validate_configuration() -> None:
     for provider_name, provider_config in providers.items():
         if not isinstance(provider_config, dict):
             raise ValueError(f"Provider '{provider_name}' must be a mapping in models.yaml")
-        if not isinstance(provider_config.get("chat_model"), str) or not str(
+        if normalize_provider_name(provider_name) == "litellm":
+            profiles = provider_config.get("models")
+            if profiles is not None and (not isinstance(profiles, Mapping) or not profiles):
+                raise ValueError("LiteLLM models must be a non-empty mapping when configured.")
+            if "fallback" in provider_config:
+                raise ValueError("LiteLLM does not support fallback models.")
+        elif not isinstance(provider_config.get("chat_model"), str) or not str(
             provider_config["chat_model"]
         ).strip():
             raise ValueError(
@@ -740,8 +791,21 @@ def validate_configuration() -> None:
 
     _validate_agents_config()
     for agent_config in get_agents_config()["agents"].values():
+        model_config = agent_config.get("model")
+        primary_config = (
+            model_config.get("primary")
+            if isinstance(model_config, Mapping)
+            else agent_config
+        )
+        if not isinstance(primary_config, Mapping):
+            continue
         get_model_settings(
-            agent_config.get("provider"),
-            model_name=agent_config.get("model"),
+            primary_config.get("provider"),
+            model_name=primary_config.get("modelId", primary_config.get("model")),
+            generation_defaults=primary_config.get("generationDefaults"),
+            api_base=primary_config.get("api_base")
+            or primary_config.get("litellm_api_base"),
+            model_profile=primary_config.get("litellm_model_profile")
+            or primary_config.get("profileName"),
         )
     _validate_graph_config()

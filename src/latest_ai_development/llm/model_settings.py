@@ -16,9 +16,9 @@ from latest_ai_development.secrets_manager import SecretsManager
 class ModelSettings:
     provider: str
     model: str
-    temperature: float
-    top_p: float
-    max_tokens: int
+    temperature: float | None
+    top_p: float | None
+    max_tokens: int | None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -86,6 +86,8 @@ def _get_provider_section_config(
         raise ValueError(f"Provider '{provider}' fallback must be a mapping in models.yaml")
 
     fallback_provider = normalize_provider_name(fallback_cfg.get("provider") or provider)
+    if "litellm" in {provider, fallback_provider}:
+        raise ValueError("LiteLLM does not support fallback models.")
     merged_cfg = dict(fallback_cfg)
     merged_cfg.pop("provider", None)
     return fallback_provider, merged_cfg
@@ -97,13 +99,15 @@ def get_model_settings(
     section: str = "primary",
     model_name: str | None = None,
     generation_defaults: dict[str, Any] | None = None,
+    api_base: str | None = None,
+    model_profile: str | None = None,
 ) -> ModelSettings:
     settings = get_settings()
     models_cfg = get_models_config()
     secrets_manager = SecretsManager()
 
     provider = normalize_provider_name(
-        provider_name or models_cfg.get("default_provider")
+        getattr(settings, "provider", "") or provider_name or models_cfg.get("default_provider")
     )
     providers = models_cfg.get("providers", {})
     resolved_provider, provider_cfg = _get_provider_section_config(
@@ -111,6 +115,20 @@ def get_model_settings(
         provider=provider,
         section=section,
     )
+
+    if resolved_provider == "litellm" and section == "fallback":
+        raise ValueError("LiteLLM does not support model fallback")
+
+    profile_cfg: dict[str, Any] = {}
+    if resolved_provider == "litellm":
+        profiles = provider_cfg.get("models", {})
+        if not isinstance(profiles, dict):
+            raise ValueError("LiteLLM models must be a mapping in models.yaml")
+        profile_name = (model_profile or model_name or "").strip()
+        if profile_name in profiles:
+            profile_cfg = profiles[profile_name]
+            if not isinstance(profile_cfg, dict):
+                raise ValueError(f"LiteLLM model profile '{profile_name}' must be a mapping")
 
     resolved_model_name = str(
         (
@@ -127,12 +145,20 @@ def get_model_settings(
 
     if generation_defaults is not None and not isinstance(generation_defaults, dict):
         raise ValueError("generationDefaults must be a mapping when provided")
-    defaults = generation_defaults or {}
+    profile_defaults = profile_cfg.get("parameters", {})
+    if profile_defaults is None:
+        profile_defaults = {}
+    if not isinstance(profile_defaults, dict):
+        raise ValueError("LiteLLM model profile parameters must be a mapping")
+    defaults = {**profile_defaults, **(generation_defaults or {})}
     extra: dict[str, Any] = {}
-    for source, target in (("presencePenalty", "presence_penalty"),
-                           ("frequencyPenalty", "frequency_penalty")):
-        if source in defaults:
-            extra[target] = defaults[source]
+    if resolved_provider != "litellm":
+        for source, target in (("presencePenalty", "presence_penalty"),
+                               ("frequencyPenalty", "frequency_penalty")):
+            if source in defaults:
+                extra[target] = defaults[source]
+        if defaults.get("responseFormat") is not None:
+            extra["response_format"] = defaults["responseFormat"]
 
     if resolved_provider == "openai":
         api_key = _resolve_required_api_key(
@@ -194,6 +220,37 @@ def get_model_settings(
         extra["api_family"] = endpoint_settings["api_family"]
         extra["base_url"] = endpoint_settings["base_url"]
 
+    elif resolved_provider == "litellm":
+        auth = (
+            profile_cfg.get("auth")
+            or provider_cfg.get("auth")
+            or ""
+        )
+        resolved_base_url = (
+            api_base
+            or profile_cfg.get("litellm_api_base")
+            or provider_cfg.get("api_base")
+            or ""
+        )
+        if not isinstance(auth, str) or not auth.strip():
+            raise ValueError("LiteLLM model requires a non-empty auth secret name.")
+        if not isinstance(resolved_base_url, str) or not resolved_base_url.strip():
+            raise ValueError("LiteLLM model requires a non-empty litellm_api_base.")
+        # auth references an environment variable holding the secret-store name.
+        # Preserve profile-first lookup and the same global fallbacks as CrewAI.
+        generic_secret = getattr(settings, "api_key_secret", None)
+        secret_name = (
+            os.getenv(auth.strip(), "")
+            or (generic_secret if generic_secret is not None else settings.litellm_api_key_secret)
+        )
+        api_key = _resolve_required_api_key(
+            direct_value="",
+            secret_name=secret_name,
+            secrets_manager=secrets_manager,
+        )
+        extra["api_key"] = api_key
+        extra["base_url"] = resolved_base_url.strip()
+
     elif resolved_provider == "ollama":
         extra["base_url"] = settings.ollama_base_url
 
@@ -202,6 +259,17 @@ def get_model_settings(
         raise ValueError(
             f"Unsupported provider '{resolved_provider}'. "
             f"Supported providers: {supported_providers}"
+        )
+
+    if resolved_provider == "litellm":
+        # Profile token limits describe capacity; the gateway owns generation settings.
+        return ModelSettings(
+            provider=resolved_provider,
+            model=resolved_model_name,
+            temperature=None,
+            top_p=None,
+            max_tokens=None,
+            extra=extra,
         )
 
     return ModelSettings(
@@ -234,6 +302,9 @@ def get_agent_model_settings(
         primary_config.get("provider"),
         model_name=primary_config.get("modelId", primary_config.get("model")),
         generation_defaults=primary_config.get("generationDefaults"),
+        api_base=primary_config.get("api_base") or primary_config.get("litellm_api_base"),
+        model_profile=primary_config.get("litellm_model_profile")
+        or primary_config.get("profileName"),
     )
     if "fallback" not in model_config:
         return primary, get_fallback_model_settings(primary.provider)
@@ -242,6 +313,9 @@ def get_agent_model_settings(
         return primary, []
     if not isinstance(fallback, dict):
         raise ValueError("Agent fallback must be a mapping or null")
+    fallback_provider = normalize_provider_name(fallback.get("provider") or primary.provider)
+    if "litellm" in {primary.provider, fallback_provider}:
+        raise ValueError("LiteLLM does not support fallback models.")
     fallback_model = fallback.get("modelId", fallback.get("model"))
     if not isinstance(fallback_model, str) or not fallback_model.strip():
         raise ValueError("Agent model.fallback.modelId is required")
@@ -249,6 +323,8 @@ def get_agent_model_settings(
         fallback.get("provider") or primary.provider,
         model_name=fallback_model,
         generation_defaults=fallback.get("generationDefaults"),
+        api_base=fallback.get("api_base") or fallback.get("litellm_api_base"),
+        model_profile=fallback.get("litellm_model_profile") or fallback.get("profileName"),
     )]
 
 

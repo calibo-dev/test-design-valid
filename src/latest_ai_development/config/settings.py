@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False, alias="DEBUG")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     langsmith_tracing: bool = Field(default=False, alias="LANGSMITH_TRACING")
+    provider: str = Field(default="", alias="PROVIDER")
+    api_key_secret: str | None = Field(default=None, alias="API_KEY_SECRET")
 
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
     openai_api_key_secret: str = Field(default="", alias="OPENAI_API_KEY_SECRET")
@@ -71,6 +73,7 @@ class Settings(BaseSettings):
     microsoft_foundry_ai_endpoint: str = Field(
         default="", alias="MICROSOFT_FOUNDRY_AI_ENDPOINT"
     )
+    litellm_api_key_secret: str = Field(default="", alias="LITELLM_API_KEY_SECRET")
 
     cloud_provider: str = Field(default="", alias="CLOUD_PROVIDER")
     azure_key_vault_url: str = Field(default="", alias="AZURE_KEY_VAULT_URL")

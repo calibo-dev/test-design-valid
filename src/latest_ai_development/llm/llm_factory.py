@@ -41,6 +41,7 @@ class LLMFactory:
         - Anthropic
         - Gemini
         - Bedrock
+        - LiteLLM
         - Ollama
         """
         settings = get_model_settings(
@@ -163,6 +164,21 @@ class LLMFactory:
                 output_version="responses/v1",
             )
 
+        if provider == "litellm":
+            try:
+                from langchain_litellm import ChatLiteLLM
+            except ImportError as exc:
+                raise ImportError(
+                    "LiteLLM provider requires the 'langchain-litellm' package."
+                ) from exc
+            
+            return ChatLiteLLM(
+                model = model_settings.model,
+                api_key = model_settings.extra.get("api_key"),
+                api_base = model_settings.extra.get("base_url"),
+                custom_llm_provider = "litellm_proxy",
+            )
+        
         if provider == "ollama":
             return ChatOllama(
                 model=model_settings.model,
