@@ -171,16 +171,6 @@ class GraphBuilder:
     def _resolve_target(target: str) -> Any:
         return END if target == "END" else target
 
-    @staticmethod
-    def _build_checkpointer(graph_config: Mapping[str, Any]) -> InMemorySaver | None:
-        persistence = graph_config.get("persistence", {})
-        if not isinstance(persistence, Mapping) or not persistence.get("enabled", False):
-            return None
-        backend = str(persistence.get("backend", "memory")).strip().lower()
-        if backend != "memory":
-            raise ValueError(f"Unsupported persistence backend '{backend}'")
-        return InMemorySaver()
-
     @classmethod
     def build(cls):
         graph_config = get_graph_config()
@@ -257,6 +247,6 @@ class GraphBuilder:
         logger.info("Graph compilation completed")
         graph_name = str(graph_config.get("graph_id") or "langgraph_workflow").strip()
         return workflow.compile(
-            checkpointer=cls._build_checkpointer(graph_config),
+            checkpointer=InMemorySaver(),
             name=graph_name,
         )

@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from importlib import import_module
 from inspect import signature
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, get_args, get_origin, get_type_hints
 
 from latest_ai_development.config.settings import (
     BASE_DIR,
@@ -19,6 +19,7 @@ from latest_ai_development.config.settings import (
     normalize_provider_name,
     resolve_tool_config,
 )
+from latest_ai_development.graph.memory import merge_agent_memory
 from latest_ai_development.graph.state import InputState, OutputState, State
 from latest_ai_development.llm.model_settings import get_model_settings
 from latest_ai_development.nodes.workflow_nodes import NODE_REGISTRY, ROUTER_REGISTRY
@@ -240,6 +241,15 @@ def _validate_agents_config() -> None:
     mcp_server_names = _validate_mcp_config()
 
     state_fields = set(InputState.__annotations__) | set(State.__annotations__)
+    if "agent_memory" not in state_fields:
+        raise ValueError("State must declare agent_memory")
+    annotation = get_type_hints(State, include_extras=True).get("agent_memory")
+    if (get_origin(annotation) is not Annotated
+            or merge_agent_memory not in get_args(annotation)[1:]):
+        raise ValueError("State.agent_memory must use the merge_agent_memory reducer")
+    if ("agent_memory" in InputState.__annotations__
+            or "agent_memory" in OutputState.__annotations__):
+        raise ValueError("agent_memory is internal and must not be a public input/output")
     for agent_id, agent_config in agents.items():
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agents.yaml agent ids must be non-empty strings")
@@ -402,24 +412,12 @@ def _validate_graph_config() -> None:
     if final_output_field not in OutputState.__annotations__:
         raise ValueError("graph_config.yaml final_output_field must be declared in OutputState")
 
-    persistence = graph_config.get("persistence", {})
-    if not isinstance(persistence, Mapping):
-        raise ValueError("graph_config.yaml persistence must be a mapping")
-    if persistence.get("enabled", False):
-        backend = str(persistence.get("backend", "memory")).strip().lower()
-        if backend != "memory":
-            raise ValueError(f"Unsupported persistence backend '{backend}'")
-
     execution = graph_config.get("execution", {})
     if not isinstance(execution, Mapping):
         raise ValueError("graph_config.yaml execution must be a mapping")
     resume_enabled = execution.get("resume_enabled", False)
     if not isinstance(resume_enabled, bool):
         raise ValueError("graph_config.yaml execution.resume_enabled must be a boolean")
-    if resume_enabled and not persistence.get("enabled", False):
-        raise ValueError(
-            "graph_config.yaml persistence must be enabled when execution.resume_enabled is true"
-        )
 
     runtime_context = graph_config.get("runtime_context", {})
     if not isinstance(runtime_context, Mapping):

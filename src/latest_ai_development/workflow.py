@@ -37,6 +37,7 @@ class LatestAiDevelopmentWorkflow:
         self.save_output = bool(self.graph_config.get("execution", {}).get("save_output", False))
         configure_logging(getattr(self.settings, "log_level", "INFO"))
         self._graph = None
+        self._active_threads: set[str] = set()
         logger.info(
             "Workflow initialized | entry_point=%s | final_output_field=%s | save_output=%s",
             self.graph_config.get("entry_point"),
@@ -76,11 +77,13 @@ class LatestAiDevelopmentWorkflow:
         graph = self._graph
         self._graph = None
         close = getattr(graph, "aclose", None) or getattr(graph, "close", None)
-        if callable(close):
-            result = close()
-            if isawaitable(result):
-                await result
-        await close_registered_tools()
+        try:
+            if callable(close):
+                result = close()
+                if isawaitable(result):
+                    await result
+        finally:
+            await close_registered_tools()
 
     def build_initial_state(
         self,
@@ -162,13 +165,31 @@ class LatestAiDevelopmentWorkflow:
         thread_id: str,
         context: RuntimeContext,
     ) -> State:
-        config = {"configurable": {"thread_id": thread_id}}
-        return await atrace_workflow_execution(
-            lambda value: self.get_graph().ainvoke(value, config=config, context=context),
-            flow_run_id=flow_run_id,
-            inputs=inputs,
-            initial_state=graph_input,
-        )
+        if not thread_id.strip():
+            raise ValueError("thread_id must not be empty")
+        if thread_id in self._active_threads:
+            raise ValueError("A request for this thread is already running")
+        self._active_threads.add(thread_id)
+        try:
+            graph = self.get_graph()
+            config = {"configurable": {"thread_id": thread_id}}
+            if graph.checkpointer is not None:
+                snapshot = await graph.aget_state(config)
+                interrupted = any(task.interrupts for task in snapshot.tasks)
+                if isinstance(graph_input, Command) and not interrupted:
+                    raise ValueError("No pending interrupt exists for this thread")
+                if not isinstance(graph_input, Command) and interrupted:
+                    raise ValueError("This thread is interrupted; use aresume() to continue")
+            elif isinstance(graph_input, Command):
+                raise ValueError("Resume requires an enabled checkpointer")
+            return await atrace_workflow_execution(
+                lambda value: graph.ainvoke(value, config=config, context=context),
+                flow_run_id=flow_run_id,
+                inputs=inputs,
+                initial_state=graph_input,
+            )
+        finally:
+            self._active_threads.discard(thread_id)
 
     async def aresume(
         self,

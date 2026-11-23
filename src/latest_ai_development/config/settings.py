@@ -208,7 +208,7 @@ def normalize_graph_config(config: dict[str, Any]) -> dict[str, Any]:
         }
     )
 
-    for field_name in ("persistence", "execution", "loops"):
+    for field_name in ("execution", "loops"):
         if field_name in graph:
             normalized[field_name] = graph[field_name]
 

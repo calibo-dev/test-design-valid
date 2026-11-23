@@ -20,6 +20,7 @@ from typing import (
 )
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import SummarizationMiddleware, TodoListMiddleware
 from langchain_core.messages import HumanMessage
 from langgraph.types import Overwrite
 from pydantic import BaseModel, ConfigDict, Field, create_model
@@ -219,7 +220,7 @@ def _build_state_updates(
 
 
 def _build_middleware(
-    agent_id: str, primary_settings: ModelSettings, fallback_settings: list[ModelSettings]
+    agent_id: str, primary_settings: ModelSettings, fallback_settings: list[ModelSettings],
 ) -> list[Any]:
     primary_attempt, fallback_attempts = get_model_attempts(
         agent_id,
@@ -228,7 +229,7 @@ def _build_middleware(
     )
     fallback_llms = [LLMFactory().create(settings) for settings in fallback_settings]
     if fallback_llms:
-        return [
+        middleware: list[Any] = [
             LoggedModelFallbackMiddleware(
                 primary_attempt,
                 fallback_attempts,
@@ -236,7 +237,15 @@ def _build_middleware(
                 *fallback_llms[1:],
             )
         ]
-    return [ModelAttemptLoggingMiddleware(primary_attempt)]
+    else:
+        middleware = [ModelAttemptLoggingMiddleware(primary_attempt)]
+    middleware.append(TodoListMiddleware())
+    middleware.append(SummarizationMiddleware(
+        model=LLMFactory().create(primary_settings),
+        trigger=("tokens", 4000),
+        keep=("messages", 10),
+    ))
+    return middleware
 
 
 class AgentNodeBuilder:
@@ -266,9 +275,29 @@ class AgentNodeBuilder:
             "middleware": middleware,
             "name": agent_id,
         }
+        # Completed-turn memory belongs to the outer graph, not a second saver.
+        agent_kwargs["checkpointer"] = False
         if response_format is not None:
             agent_kwargs["response_format"] = response_format
         agent = create_agent(**agent_kwargs)
+
+        def agent_input(state: State) -> dict[str, Any]:
+            previous = state.get("agent_memory", {}).get(node_id, {})
+            return {
+                **previous,
+                "messages": [*previous.get("messages", []), HumanMessage(
+                    content=_build_user_message(state, reads_state),
+                )],
+            }
+
+        def state_updates(result: Any, state: State) -> dict[str, Any]:
+            updates = _build_state_updates(result, agent_config, state)
+            memory = {
+                key: result[key] for key in ("messages", "todos") if key in result
+            }
+            if memory:
+                updates["agent_memory"] = {node_id: memory}
+            return updates
 
         def agent_node_sync(state: State, /) -> dict[str, Any]:
             logger.info(
@@ -280,10 +309,10 @@ class AgentNodeBuilder:
             result = agent.invoke(
                 cast(
                     Any,
-                    {"messages": [HumanMessage(content=_build_user_message(state, reads_state))]},
+                    agent_input(state),
                 )
             )
-            return _build_state_updates(result, agent_config, state)
+            return state_updates(result, state)
 
         async def agent_node_async(state: State, /) -> dict[str, Any]:
             logger.info(
@@ -295,10 +324,10 @@ class AgentNodeBuilder:
             result = await agent.ainvoke(
                 cast(
                     Any,
-                    {"messages": [HumanMessage(content=_build_user_message(state, reads_state))]},
+                    agent_input(state),
                 )
             )
-            return _build_state_updates(result, agent_config, state)
+            return state_updates(result, state)
 
         if execution_mode == "sync":
             return agent_node_sync

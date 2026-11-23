@@ -2,6 +2,8 @@ from copy import deepcopy
 from operator import add
 from typing import Annotated, Any, Required, TypedDict
 
+from latest_ai_development.graph.memory import merge_agent_memory
+
 
 class InputState(TypedDict, total=False):
     """Public request fields accepted by the workflow."""
@@ -19,12 +21,14 @@ class OutputState(TypedDict, total=False):
 class State(InputState, OutputState, total=False):
     """Complete state shared by LangGraph nodes."""
 
+    agent_memory: Annotated[dict[str, dict[str, Any]], merge_agent_memory]
     normalized_feedback: str
     validation_status: str
     sentiment: str
     confidence: str
     sentiment_reason: str
     clarification_question: str
+    clarification_answered: bool
     urgency_score: int
     policy_risk_score: int
     draft_response: str

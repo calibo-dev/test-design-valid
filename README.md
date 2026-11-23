@@ -47,6 +47,120 @@ names or tags. Input paths start with `inputs.`, for example `inputs.user_questi
 
 ## Agent Configuration
 
+### Enabled feedback example
+
+The shipped customer-feedback workflow uses the built-in runtime features:
+
+| Component | Enabled features |
+| --- | --- |
+| Every agent node | Per-node conversation memory, todo middleware, and summarization |
+| Outer graph | In-memory checkpoints and clarification/approval resume while the process is running |
+
+The example uses an in-memory checkpointer. Start the application with one worker;
+thread memory and pending interrupts are lost when that process restarts. Agents
+summarize once their histories reach 4,000 tokens, retaining 10 recent messages;
+short conversations will not trigger summarization. Memory is separate for each
+node, even when nodes participate in the same customer thread.
+
+Use your existing provider configuration and credentials when running the API.
+For manual testing, send these JSON bodies to `POST /ask`:
+
+```json
+{"thread_id": "feedback-demo", "user_input": "My order arrived broken. Can customer service help?"}
+```
+
+```json
+{"thread_id": "feedback-demo", "user_input": "The replacement also arrived broken. Please help."}
+```
+
+The same thread reuses each agent node's history and todo state;
+its prompt instructs it to create tasks for each new request. Use a different
+thread ID to start an isolated conversation. Completed requests share memory only
+while the same application process is running.
+
+To exercise human review, submit high-risk feedback such as
+`{"thread_id":"review-demo","user_input":"The product caused an injury and is unsafe."}`.
+When the response reports an interrupt, send this body to `POST /resume` before
+restarting the app:
+
+```json
+{"thread_id": "review-demo", "value": {"decision": "approved", "response": "Customer service will review your safety concern."}}
+```
+
+Unclear feedback can instead trigger clarification; resume that interrupt with
+`{"thread_id":"clarify-demo","value":{"response":"The delivery was late, but the product works."}}`
+using the thread ID from the original request. Routing depends on the actual
+classifier result. Internal messages and todos are kept in process memory;
+they are deliberately excluded from public responses. Todo middleware tracks
+the policy agent's work; graph routing remains controlled by graph configuration.
+
+Run `uv run pytest -q tests/test_runtime_features.py` for offline tests, including
+the shipped graph's recovery, appreciation, clarification, and human-review paths
+with local deterministic models. Those tests also
+exercise summarization with a lower test threshold; no provider credentials or
+external model calls are needed.
+
+### Agent middleware and conversation memory
+
+Every agent node automatically receives conversation memory, todo middleware,
+and summarization. No per-agent feature settings are required. Todo middleware supplies the framework's
+`write_todos` tool; it supports planning, not graph routing or guaranteed task
+completion. Summarization uses the agent's primary model when its history reaches
+4,000 tokens and keeps 10 recent messages. Completed messages and todos are
+retained for that graph node and thread. Each node has its own
+history even when multiple nodes reference the same agent configuration.
+
+The existing logging/model-fallback middleware remains composed with these
+features. Summary calls are additional model calls; summaries are
+lossy and do not replace structured business state or required input validation.
+
+Agent memory requires the internal state channel:
+
+```python
+from typing import Annotated, Any
+from latest_ai_development.graph.memory import merge_agent_memory
+
+# Keep this declaration in the generated State, not InputState or OutputState.
+agent_memory: Annotated[dict[str, dict[str, Any]], merge_agent_memory]
+```
+
+The parent graph owns memory snapshots; no second agent saver or session
+dictionary is created. The reducer merges distinct node snapshots, so parallel
+nodes do not overwrite each other's history. Do not reset this channel in
+`state_defaults()` on every new input. State inputs remain explicitly selected
+by each node's `reads_state`. Different
+threads remain isolated. There is no automatic long-term/cross-thread fact store.
+
+Only completed agent turns are stored by this wrapper. Use graph-level human
+interrupt nodes for approval/resume; interrupting the internal tool loop of a
+wrapped agent is not supported by this memory mechanism. A failed agent call
+does not commit its partial message history. As with any replayable workflow,
+external tool side effects need their own idempotency policy.
+
+### Checkpoint lifecycle
+
+The runtime always uses an in-process checkpointer. Enable `/resume` for graphs
+with interrupts in `graph_config.yaml`:
+
+```yaml
+execution:
+  resume_enabled: true
+```
+
+The compiled graph retains checkpoints in its process. FastAPI lifespan and the
+CLI create one workflow instance and close it on shutdown. Thread memory and
+pending interrupts are lost on restart. Run one worker when continuing a thread
+across requests; separate workers do not share checkpoints.
+
+Reuse the response's `thread_id` for the same conversation. New input starts a
+new graph turn; it preserves agent history but applies normal business
+state defaults. Resume an interrupted run through `/resume` (or `aresume`) on the
+same thread instead of submitting a new `/ask` input. The runtime rejects a new
+turn while an interrupt is pending, unknown/already-consumed resumes, and
+simultaneous requests to the same thread in one workflow instance. Different
+threads may execute concurrently. Thread IDs are application identifiers, not an
+authorization mechanism; hosting applications must enforce their own access rules.
+
 Each agent in `agents.yaml` declares its role, model configuration, state access patterns, and tool assignments:
 
 - `role`: Describes the agent's purpose
@@ -197,10 +311,10 @@ Response:
 ```
 
 The FastAPI path awaits `graph.ainvoke()` and never blocks the event loop with a
-synchronous graph call. Persistence is enabled through the configured checkpointer.
+synchronous graph call. The graph uses an in-process checkpointer.
 Fully automatic graphs expose only `/ask`. A graph that deliberately uses
-LangGraph interrupts can set `execution.resume_enabled: true` (with persistence
-enabled) to expose `/resume` and continue a saved thread.
+LangGraph interrupts can set `execution.resume_enabled: true` to expose `/resume`
+and continue a saved thread.
 FastAPI lifespan validates configuration and compiles one reusable workflow at
 startup, then closes graph and registered tool resources during shutdown.
 

@@ -116,8 +116,23 @@ Prompts describe outputs; graph configuration controls execution order.
 
 Use `ainvoke()` in async application paths. Keep the compiled graph and configured
 agents reusable across requests rather than rebuilding them during node execution.
-Enable a supported checkpointer in `graph_config.yaml` and always pass a stable
-`thread_id`; resume an interrupt with `Command(resume=...)` using that same ID.
+The runtime always uses an in-process checkpointer. Pass a stable `thread_id`;
+resume an interrupt with `Command(resume=...)` using that same ID. Thread state
+and interrupts do not survive a process restart. Run one
+application worker when a thread must remain available across requests.
+
+Every agent node receives conversation memory, TodoListMiddleware, and
+SummarizationMiddleware automatically. Summarization uses the primary agent model,
+starts at 4,000 tokens, and retains 10 recent messages. Keep existing
+logging/fallback middleware and provider configuration.
+
+Keep the internal `State.agent_memory` channel with `merge_agent_memory` when
+generating state for agents. It stores completed messages/todos
+per node inside the parent's checkpointed thread. Do not expose it publicly or
+reset it in per-turn defaults. Graph-level interrupt nodes handle approval;
+the wrapper does not persist partial interrupted agent tool loops. Cross-thread
+long-term memory is not provided. Preserve input/output and optional-output
+reset behavior when adding these settings.
 
 ## Routing Rules
 

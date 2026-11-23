@@ -19,6 +19,7 @@ graph:
         - normalized_feedback
         - validation_status
         - errors
+        - clarification_answered
       metadata:
         parameters:
           required: true
@@ -96,6 +97,7 @@ graph:
       writes_state:
         - normalized_feedback
         - clarification_question
+        - clarification_answered
       metadata:
         parameters:
           resume_required: true
@@ -209,10 +211,6 @@ graph:
         - route_key: human_review
           target: human_review
           description: Request approval for a high-risk response.
-
-persistence:
-  enabled: true
-  backend: memory
 
 execution:
   save_output: false

@@ -196,7 +196,9 @@ def test_graph_preserves_internal_defaults_and_public_input_filter(monkeypatch):
     assert initial == {"request": "x", "attempts": 0}
     graph = graph_builder.GraphBuilder.build()
     assert graph.name == "configured_workflow"
-    assert asyncio.run(graph.ainvoke(initial)) == {"result": "0"}
+    assert asyncio.run(graph.ainvoke(
+        initial, config={"configurable": {"thread_id": "public-input"}},
+    )) == {"result": "0"}
 
 
 def test_graph_and_agent_trace_names_use_their_configured_ids(monkeypatch):
@@ -273,20 +275,14 @@ def test_interaction_wrapper_owns_only_the_declared_human_response(monkeypatch):
         validators._validate_graph_config()
 
 
-def test_design_graph_preserves_checkpoint_and_resume_configuration():
-    from langgraph.checkpoint.memory import InMemorySaver
-
+def test_design_graph_preserves_resume_configuration():
     from latest_ai_development.config.settings import normalize_graph_config
-    from latest_ai_development.graph.graph_builder import GraphBuilder
 
-    graph = {"persistence": {"enabled": True, "backend": "memory"},
-             "execution": {"resume_enabled": True}, "loops": [{"counter_field": "attempts"}]}
+    graph = {"execution": {"resume_enabled": True},
+             "loops": [{"counter_field": "attempts"}]}
     normalized = normalize_graph_config({"graph": graph})
     assert normalized["execution"] == graph["execution"]
     assert normalized["loops"] == graph["loops"]
-    assert isinstance(GraphBuilder._build_checkpointer(normalized), InMemorySaver)
-    graph["persistence"]["enabled"] = False
-    assert GraphBuilder._build_checkpointer(normalize_graph_config({"graph": graph})) is None
 
 
 @pytest.fixture
