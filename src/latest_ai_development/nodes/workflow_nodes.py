@@ -30,15 +30,24 @@ def _keyword_score(text: str, weighted_terms: Mapping[str, int]) -> int:
 def prepare_feedback(state: State, /) -> dict[str, Any]:
     user_input = state.get("user_input", "")
     if not isinstance(user_input, str) or not user_input.strip():
-        return {"errors": ["user_input is required"], "validation_status": "invalid"}
+        return {
+            "errors": ["user_input is required"],
+            "validation_status": "invalid",
+            "clarification_answered": False,
+        }
     normalized = " ".join(user_input.split())
     if len(normalized) < 4:
         return {
             "errors": ["Please provide more detail about your experience."],
             "normalized_feedback": normalized,
             "validation_status": "invalid",
+            "clarification_answered": False,
         }
-    return {"normalized_feedback": normalized, "validation_status": "valid"}
+    return {
+        "normalized_feedback": normalized,
+        "validation_status": "valid",
+        "clarification_answered": False,
+    }
 
 
 def evaluate_feedback(state: State, /) -> dict[str, Any]:
@@ -95,6 +104,7 @@ def request_clarification(state: State, /) -> dict[str, Any]:
             f"{original_feedback}\nCustomer clarification: {response_text}"
         ).strip(),
         "clarification_question": "",
+        "clarification_answered": True,
     }
 
 
@@ -136,7 +146,7 @@ def route_after_evaluation(state: State, /) -> RouteName:
     if policy_risk_score >= 70 or urgency_score >= 80:
         return "human_review"
     if confidence < 0.6 or sentiment not in {"positive", "negative"}:
-        return "clarification"
+        return "service_recovery" if state.get("clarification_answered") else "clarification"
     if sentiment == "negative" or urgency_score >= 35:
         return "service_recovery"
     return "appreciation"

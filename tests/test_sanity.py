@@ -74,14 +74,18 @@ def test_tool_registry_injects_shared_connection_manager_and_adapts_tool(monkeyp
 @pytest.fixture
 def isolated_state(monkeypatch):
     """Runtime unit cases must not depend on the workflow currently generated."""
+    from typing import Annotated, Any
+
     from typing_extensions import TypedDict
 
     from latest_ai_development.graph import graph_builder
+    from latest_ai_development.graph.memory import merge_agent_memory
 
     class TestInput(TypedDict):
         user_input: str
 
     class TestState(TestInput, total=False):
+        agent_memory: Annotated[dict[str, dict[str, Any]], merge_agent_memory]
         normalized_feedback: str
         final_response: str
         human_decision: str
@@ -676,9 +680,13 @@ def test_agent_node_executes_configured_fallback(monkeypatch, execution_mode, ou
     monkeypatch.setattr(model_settings, "SecretsManager", lambda: None)
     created = []
 
+    class ToolAwareFakeListChatModel(FakeListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
     def create_model(factory, settings):
         created.append(settings)
-        return FakeListChatModel(responses=[settings.model])
+        return ToolAwareFakeListChatModel(responses=[settings.model])
 
     monkeypatch.setattr(builder.LLMFactory, "create", create_model)
     attempts = []
@@ -701,6 +709,7 @@ def test_agent_node_executes_configured_fallback(monkeypatch, execution_mode, ou
     if outcome != "fallback_disabled":
         expected_models.append(("openai", "fallback"))
         assert created[1].temperature == 0.1
+    expected_models.append(("openai", "primary"))  # Summarization model.
     assert [(settings.provider, settings.model) for settings in created] == expected_models
 
     def invoke():
@@ -712,17 +721,18 @@ def test_agent_node_executes_configured_fallback(monkeypatch, execution_mode, ou
             invoke()
     else:
         expected = "primary" if outcome == "primary_success" else "fallback"
-        assert invoke() == {"final_response": expected}
+        result = invoke()
+        assert result["final_response"] == expected
+        assert "agent_memory" in result
     expected_attempts = ["primary"]
     if outcome in {"fallback_success", "both_fail"}:
         expected_attempts.append("fallback")
     assert attempts == expected_attempts
 
 
-def test_normalization_preserves_checkpoint_settings_and_interaction_overrides():
+def test_normalization_preserves_execution_settings_and_interaction_overrides():
     graph = {
         "entry_node": "Ask", "final_output_field": "final_response",
-        "persistence": {"enabled": True, "backend": "memory"},
         "execution": {"resume_enabled": True},
         "runtime_context": {"defaults": {"region": "Europe"}},
         "nodes": [{"node_id": "Ask", "node_type": "agent", "agent_name": "asker",
@@ -731,7 +741,7 @@ def test_normalization_preserves_checkpoint_settings_and_interaction_overrides()
                        "response_field": "human_decision"}}}],
     }
     normalized = normalize_graph_config({"graph": graph})
-    for key in ("persistence", "execution", "runtime_context"):
+    for key in ("execution", "runtime_context"):
         assert normalized[key] == graph[key]
     assert normalized["nodes"]["Ask"]["runtime_override"] is True
 
@@ -774,7 +784,10 @@ def test_graph_invocation_preserves_internal_initial_state(monkeypatch, isolated
     })
     monkeypatch.setattr(graph_builder, "NODE_REGISTRY", {"Respond": respond})
     graph = graph_builder.GraphBuilder.build()
-    result = asyncio.run(graph.ainvoke({"user_input": "hello", "urgency_score": 0}))
+    result = asyncio.run(graph.ainvoke(
+        {"user_input": "hello", "urgency_score": 0},
+        config={"configurable": {"thread_id": "initial-state"}},
+    ))
     assert result["final_response"] == "0"
 
 
