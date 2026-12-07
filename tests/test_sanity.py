@@ -12,6 +12,7 @@ from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
 
 
 def test_tool_registry_injects_shared_connection_manager_and_adapts_tool(monkeypatch):
+    from langchain_core.utils.function_calling import convert_to_openai_tool
     from pydantic import BaseModel
 
     from latest_ai_development.tools import tool_registry
@@ -67,6 +68,7 @@ def test_tool_registry_injects_shared_connection_manager_and_adapts_tool(monkeyp
     tool_registry.REGISTERED_TOOLS.clear()
 
     tool = tool_registry.get_tools_by_names(["Country reference"])[0]
+    assert convert_to_openai_tool(tool)["function"]["name"] == "Country_reference"
     assert tool.invoke({"value": "india"}) == "INDIA"
     asyncio.run(tool_registry.close_registered_tools())
     assert manager.closed
