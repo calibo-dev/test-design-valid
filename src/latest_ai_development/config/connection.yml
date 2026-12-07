@@ -9,10 +9,7 @@
 #       schema: example-schema
 #       user: example-service-user
 #       authentication:
-#         directPatToken: COUNTRY_CONNECTION_PAT_TOKEN
-#         secret: COUNTRY_CONNECTION_PAT_SECRET_NAME
-# Credentials remain in environment variables or the secrets manager.
-# Populate exactly one authentication option at runtime:
-# - directPatToken: actual PAT value (COUNTRY_CONNECTION_PAT_TOKEN env var)
-# - secret: SecretsManager secret name (COUNTRY_CONNECTION_PAT_SECRET_NAME env var)
+#         secret: COUNTRY_CONNECTION_PAT_SECRET
+# Set COUNTRY_CONNECTION_PAT_SECRET to the Secrets Manager secret name at runtime.
+# Store the PAT value in that secret.
 connections: {}

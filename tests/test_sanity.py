@@ -7,6 +7,7 @@ import pytest
 from latest_ai_development.config import validators
 from latest_ai_development.config.settings import get_graph_config, normalize_graph_config
 from latest_ai_development.graph.state import OUTPUT_FIELDS
+from latest_ai_development.llm.model_settings import ModelSettings
 from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
 
 
@@ -123,6 +124,42 @@ def test_state_router_does_not_guess_boolean_aliases():
             router({'clarification_needed': value})
 
 
+@pytest.mark.parametrize("model", ["gpt-oss-20b", "openai/gpt-oss-20b"])
+def test_litellm_gpt_oss_agent_requests_structured_output_as_a_tool(monkeypatch, model):
+    from langchain_litellm import ChatLiteLLM
+    from litellm import ModelResponse
+
+    from latest_ai_development.nodes import agent_node_builder as builder
+
+    config = {"prompt": "Return the sum.", "output_mapping": {"result": "result"}}
+    settings = ModelSettings("litellm", model, None, None, None, {
+        "api_key": "synthetic-key", "base_url": "https://gateway.example/v1",
+    })
+    monkeypatch.setattr(builder, "_get_agent_config", lambda _: config)
+    monkeypatch.setattr(builder, "get_agent_model_settings", lambda _: (settings, []))
+    monkeypatch.setattr(builder, "_build_middleware", lambda *_: [])
+    monkeypatch.setattr(builder, "get_tools_for_node", lambda _: [])
+
+    async def complete(self, **kwargs):
+        assert "strict" not in kwargs
+        assert "response_format" not in kwargs
+        function = kwargs["tools"][0]["function"]
+        assert "strict" not in function
+        return ModelResponse(model=model, choices=[{
+            "index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "tool_calls": [{
+                    "id": "sum-result", "type": "function", "function": {
+                        "name": function["name"], "arguments": '{"result":"6"}',
+                    },
+                }],
+            },
+        }])
+
+    monkeypatch.setattr(ChatLiteLLM, "acompletion_with_retry", complete)
+    node = builder.AgentNodeBuilder.build(node_id="SumResponder", agent_id="SumResponder")
+    assert asyncio.run(node({}))["result"] == "6"
+
+
 @pytest.mark.parametrize("json_schema", [False, True])
 @pytest.mark.parametrize("execution_mode", ["sync", "async"])
 @pytest.mark.parametrize("status,sql,error", [
@@ -148,7 +185,8 @@ def test_agent_optional_outputs_preserve_actual_outcome(
                   "status": "status", "sql": "sql", "error": "error"},
               "output_schema": schema}
     monkeypatch.setattr(builder, "_get_agent_config", lambda _: config)
-    monkeypatch.setattr(builder, "get_agent_model_settings", lambda _: (None, []))
+    monkeypatch.setattr(builder, "get_agent_model_settings", lambda _: (
+        ModelSettings("openai", "test-model", None, None, None), []))
     monkeypatch.setattr(builder.LLMFactory, "create", lambda *_: object())
     monkeypatch.setattr(builder, "_build_middleware", lambda *_: [])
     monkeypatch.setattr(builder, "get_tools_for_node", lambda _: [])
@@ -210,7 +248,8 @@ def test_optional_outputs_do_not_leak_between_real_graph_retries(
                                 'error': {'type': 'string', 'required': False}}}
     monkeypatch.setattr(builder, 'State', TrialState)
     monkeypatch.setattr(builder, '_get_agent_config', lambda _: config)
-    monkeypatch.setattr(builder, 'get_agent_model_settings', lambda _: (None, []))
+    monkeypatch.setattr(builder, 'get_agent_model_settings', lambda _: (
+        ModelSettings("openai", "test-model", None, None, None), []))
     monkeypatch.setattr(builder.LLMFactory, 'create', lambda *_: object())
     monkeypatch.setattr(builder, '_build_middleware', lambda *_: [])
     monkeypatch.setattr(builder, 'get_tools_for_node', lambda _: [])

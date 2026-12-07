@@ -18,6 +18,77 @@ from pydantic import Field
 from latest_ai_development.graph.memory import merge_agent_memory
 
 
+def test_fixed_parallel_branches_join_once_after_both_finish(monkeypatch):
+    from latest_ai_development.graph import graph_builder
+
+    class ParallelState(TypedDict, total=False):
+        left: int
+        right: int
+        joined: int
+
+    config = {
+        "entry_point": "start", "final_output_field": "joined",
+        "nodes": {name: {"type": "deterministic"}
+                  for name in ("start", "left", "right", "join")},
+        "edges": [
+            {"from": "start", "to": "left"}, {"from": "start", "to": "right"},
+            {"from": "left", "to": "join"}, {"from": "right", "to": "join"},
+            {"from": "join", "to": "END"},
+        ],
+    }
+    visits = []
+
+    def join(state):
+        visits.append((state["left"], state["right"]))
+        return {"joined": state["left"] + state["right"]}
+
+    monkeypatch.setattr(graph_builder, "get_graph_config", lambda: config)
+    monkeypatch.setattr(graph_builder, "State", ParallelState)
+    monkeypatch.setattr(graph_builder, "OutputState", ParallelState)
+    monkeypatch.setattr(graph_builder, "NODE_REGISTRY", {
+        "start": lambda state: {}, "left": lambda state: {"left": 2},
+        "right": lambda state: {"right": 3}, "join": join,
+    })
+    graph = graph_builder.GraphBuilder.build()
+    result = asyncio.run(graph.ainvoke({}, {"configurable": {"thread_id": "parallel-join"}}))
+
+    assert result["joined"] == 5
+    assert visits == [(2, 3)]
+
+
+@pytest.mark.parametrize("config", [
+    {"edges": [
+        {"from": "start", "to": "left"}, {"from": "start", "to": "right"},
+        {"from": "left", "to": "join"}, {"from": "right", "to": "other"},
+    ]},
+    {"edges": [
+        {"from": "start", "to": "left"}, {"from": "start", "to": "right"},
+        {"from": "left", "to": "join"}, {"from": "right", "to": "join"},
+    ], "conditional_edges": [{"from": "right"}]},
+])
+def test_unsupported_parallel_shape_is_rejected(config):
+    from latest_ai_development.graph.graph_builder import GraphBuilder
+
+    with pytest.raises(ValueError, match="Unsupported parallel"):
+        GraphBuilder._parallel_barriers(config)
+
+
+def test_configured_recursion_limit_bounds_workflow(feedback_example):
+    from langgraph.errors import GraphRecursionError
+
+    async def run():
+        flow = feedback_example()
+        flow.graph_config.setdefault("execution", {})["recursion_limit"] = 1
+        await flow.astart()
+        try:
+            with pytest.raises(GraphRecursionError):
+                await flow.akickoff({"user_input": "My item is broken."}, thread_id="bounded")
+        finally:
+            await flow.aclose()
+
+    asyncio.run(run())
+
+
 class TurnCountModel(BaseChatModel):
     seen: list[list[BaseMessage]] = Field(default_factory=list)
 
@@ -340,6 +411,65 @@ def test_parallel_agent_memory_updates_do_not_overwrite_each_other(runtime):
             memory = snapshot.values["agent_memory"]
             assert set(memory) == {"left", "right"}
             assert all(len(item["messages"]) == 4 for item in memory.values())
+        finally:
+            await flow.aclose()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("schema", "invalid", "valid"), [
+    ({"type": "boolean"}, "false", False),
+    ({"type": "string", "json_schema": {"minLength": 1}}, "", "More detail"),
+    ({"type": "object"}, "invalid", {}),
+    ({"type": "string", "json_schema": {"type": ["string", "null"]}}, 1, None),
+])
+def test_resume_validates_against_pending_interaction_and_exposes_schema(
+    runtime, monkeypatch, schema, invalid, valid,
+):
+    from httpx import ASGITransport, AsyncClient
+
+    from latest_ai_development.main import app
+
+    config, _, workflow_type, graph_builder, _ = runtime
+    node = {
+        "type": "deterministic",
+        "metadata": {"user_interaction": {"response_field": "answer"}},
+    }
+    config.update(nodes={"first": node}, state_contract={"fields": {"answer": schema}})
+
+    def ask(_):
+        answer = interrupt({"question": "What is your answer?"})
+        return {"final_response": repr(answer)}
+
+    graph_builder.NODE_REGISTRY["first"] = ask
+
+    async def run():
+        flow = workflow_type()
+        monkeypatch.setattr(app.state, "workflow", flow, raising=False)
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
+                start = await api.post(
+                    "/ask", json={"user_input": "Question", "thread_id": "review"}
+                )
+                assert start.status_code == 200, start.text
+                payload = start.json()
+                assert payload["status"] == "interrupted"
+                pending, = payload["interrupts"]
+                assert pending == {
+                    "question": "What is your answer?",
+                    "id": pending["id"],
+                    "response_field": "answer",
+                    "response_schema": schema.get("json_schema", {}) | {
+                        "type": schema.get("json_schema", {}).get("type", schema["type"]),
+                    },
+                }
+
+                bad = await api.post("/resume", json={"thread_id": "review", "value": invalid})
+                assert bad.status_code == 422
+                assert "answer" in bad.json()["detail"]
+                resumed = await api.post("/resume", json={"thread_id": "review", "value": valid})
+                assert resumed.status_code == 200, resumed.text
+                assert resumed.json()["final_response"] == repr(valid)
         finally:
             await flow.aclose()
 

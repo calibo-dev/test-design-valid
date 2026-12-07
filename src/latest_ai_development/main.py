@@ -19,7 +19,7 @@ from latest_ai_development.config.validators import validate_configuration
 from latest_ai_development.graph.state import InputState, OutputState, State
 from latest_ai_development.logging_utils import configure_logging
 from latest_ai_development.tracking import initialize_langsmith_tracing
-from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
+from latest_ai_development.workflow import InvalidResumeValue, LatestAiDevelopmentWorkflow
 
 
 def _initialize_settings():
@@ -154,14 +154,16 @@ def _get_workflow(request: Request) -> LatestAiDevelopmentWorkflow:
     return workflow
 
 
-def _build_response(
+async def _build_response(
     result: State,
     *,
     workflow: LatestAiDevelopmentWorkflow,
     thread_id: str,
 ) -> dict[str, Any]:
     raw_interrupts = result.get("__interrupt__", [])  # type: ignore[typeddict-item]
-    interrupts = [getattr(item, "value", item) for item in raw_interrupts]
+    interrupts = (
+        await workflow.describe_interrupts(raw_interrupts, thread_id) if raw_interrupts else []
+    )
     response = {
         field: result[field]
         for field in workflow.output_fields()
@@ -236,7 +238,7 @@ async def ask(payload: BaseModel, http_request: Request) -> Any:
         flow_run_id,
         thread_id,
     )
-    return _build_response(result, workflow=workflow, thread_id=thread_id)
+    return await _build_response(result, workflow=workflow, thread_id=thread_id)
 
 
 ask.__annotations__["payload"] = AskRequest
@@ -251,10 +253,12 @@ async def resume(request: ResumeRequest, http_request: Request) -> dict[str, Any
             value=request.value,
             context=request.context,
         )
+    except InvalidResumeValue as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Workflow resume failed | thread_id=%s", request.thread_id)
         raise HTTPException(status_code=500, detail="Workflow resume failed") from exc
-    return _build_response(result, workflow=workflow, thread_id=request.thread_id)
+    return await _build_response(result, workflow=workflow, thread_id=request.thread_id)
 
 
 if RESUME_ENABLED:

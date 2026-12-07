@@ -16,6 +16,53 @@ def test_template_configuration_is_valid() -> None:
     validators._validate_graph_config()
 
 
+@pytest.mark.parametrize(
+    ("writes_state", "error"),
+    [
+        ([], None),
+        ("invalid", "writes_state must be a list"),
+        (["undeclared_probe_field"], "references undefined state fields"),
+    ],
+)
+def test_deterministic_dispatch_validates_declared_writes(monkeypatch, writes_state, error):
+    from copy import deepcopy
+
+    graph = deepcopy(validators.get_graph_config())
+    entry = graph["entry_point"]
+    graph["entry_point"] = "Dispatch"
+    graph["nodes"]["Dispatch"] = {
+        "type": "deterministic",
+        "operation": {"type": "dispatch"},
+        "writes_state": writes_state,
+    }
+    graph["edges"].append({"from": "Dispatch", "to": entry})
+    monkeypatch.setattr(validators, "get_graph_config", lambda: graph)
+    monkeypatch.setitem(validators.NODE_REGISTRY, "Dispatch", lambda state: {})
+
+    if error is None:
+        validators._validate_graph_config()
+    else:
+        with pytest.raises(ValueError, match=error):
+            validators._validate_graph_config()
+
+
+def test_graph_requires_an_agent_backed_node(monkeypatch):
+    output = validators.get_graph_config()["final_output_field"]
+    monkeypatch.setattr(validators, "get_graph_config", lambda: {
+        "entry_point": "Format",
+        "final_output_field": output,
+        "end_nodes": ["Format"],
+        "nodes": {"Format": {
+            "type": "deterministic",
+            "operation": {"type": "format"},
+            "writes_state": [output],
+        }},
+        "edges": [{"from": "Format", "to": "END"}],
+    })
+    with pytest.raises(ValueError, match="requires at least one agent-backed node"):
+        validators._validate_graph_config()
+
+
 @pytest.fixture
 def connection_tools(monkeypatch):
     from pydantic import BaseModel
@@ -25,10 +72,10 @@ def connection_tools(monkeypatch):
 
     connections = {"primary": {
         "connector": {"category": "RDBMS", "type": "SNOWFLAKE"},
-        "configuration": {"account": "account-one"},
+        "configuration": {"account": "account-one", "authentication": {"secret": "PRIMARY_PAT_SECRET"}},
     }, "secondary": {
         "connector": {"category": "RDBMS", "type": "SNOWFLAKE"},
-        "configuration": {"account": "account-two"},
+        "configuration": {"account": "account-two", "authentication": {"secret": "SECONDARY_PAT_SECRET"}},
     }}
     tools = {name: {"factory": "example:create_tool", "connection_name": ref}
              for name, ref in (("One", "primary"), ("Two", "primary"), ("Three", "secondary"))}
