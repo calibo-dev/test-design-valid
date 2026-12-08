@@ -17,6 +17,42 @@ def test_template_configuration_is_valid() -> None:
 
 
 @pytest.mark.parametrize(
+    "outputs",
+    [
+        {"plain_label": "A simpler label."},
+        {"status": "rewritten", "plain_label": "A simpler label."},
+        {"status": "empty", "plain_label": None},
+    ],
+)
+def test_ask_preserves_business_status(monkeypatch, outputs):
+    import runpy
+    from typing import Literal, TypedDict
+    from unittest.mock import AsyncMock
+
+    from fastapi.testclient import TestClient
+
+    from latest_ai_development import main
+    from latest_ai_development.graph import state
+    from latest_ai_development.workflow import LatestAiDevelopmentWorkflow
+
+    fields = {"plain_label": str | None}
+    if "status" in outputs:
+        fields["status"] = Literal["rewritten", "empty"]
+    monkeypatch.setattr(state, "OutputState", TypedDict("TestOutput", fields))
+    monkeypatch.setattr(
+        LatestAiDevelopmentWorkflow, "output_fields", staticmethod(lambda: tuple(fields))
+    )
+    monkeypatch.setattr(LatestAiDevelopmentWorkflow, "akickoff", AsyncMock(return_value=outputs))
+    app = runpy.run_path(main.__file__)["app"]
+    app.state.workflow = object.__new__(LatestAiDevelopmentWorkflow)
+
+    response = TestClient(app).post("/ask", json={"user_input": "Museum label", "thread_id": "test"})
+    assert response.status_code == 200, response.text
+    lifecycle = "execution_status" if "status" in outputs else "status"
+    assert response.json() == {**outputs, lifecycle: "completed", "thread_id": "test", "interrupts": []}
+
+
+@pytest.mark.parametrize(
     ("writes_state", "error"),
     [
         ([], None),

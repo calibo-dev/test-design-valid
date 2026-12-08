@@ -312,6 +312,8 @@ Response:
 
 The FastAPI path awaits `graph.ainvoke()` and never blocks the event loop with a
 synchronous graph call. The graph uses an in-process checkpointer.
+When the workflow declares a public `status` output, the API preserves it and
+reports `completed` or `interrupted` in `execution_status` on both endpoints.
 Fully automatic graphs expose only `/ask`. A graph that deliberately uses
 LangGraph interrupts can set `execution.resume_enabled: true` to expose `/resume`
 and continue a saved thread.

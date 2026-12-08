@@ -135,13 +135,15 @@ AskRequest = _build_api_model(
     },
 )
 
+EXECUTION_STATUS_FIELD = "execution_status" if "status" in OutputState.__annotations__ else "status"
+
 AskResponse = _build_api_model(
     "AskResponse",
     OutputState,
     required_fields=set(),
     envelope_fields={
         "thread_id": (str, ...),
-        "status": (str, ...),
+        EXECUTION_STATUS_FIELD: (str, ...),
         "interrupts": (list[Any], Field(default_factory=list)),
     },
 )
@@ -171,9 +173,9 @@ async def _build_response(
     }
     response.update(
         thread_id=thread_id,
-        status="interrupted" if interrupts else "completed",
         interrupts=interrupts,
     )
+    response[EXECUTION_STATUS_FIELD] = "interrupted" if interrupts else "completed"
     return response
 
 
