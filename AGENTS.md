@@ -137,6 +137,9 @@ reset behavior when adding these settings.
 ## Routing Rules
 
 - Use `edges` for unconditional transitions.
+- For fixed one-step parallel branches, declare each branch-to-join edge in
+  `graph_config.yaml`. The builder maps the supported common join to one
+  LangGraph barrier; do not add a second scheduling path to that join.
 - Use `conditional_edges` for mutually exclusive runtime branches.
 - Prefer `decision_field` plus `path_map`.
 - Use a custom `router` only when one state field cannot express the decision.
@@ -148,6 +151,9 @@ reset behavior when adding these settings.
 - Every configured node must be reachable from `entry_point`.
 - Every reachable path must be able to terminate at `END`.
 - Every `end_nodes` entry must route only to `END`.
+- For bounded loops, set `execution.recursion_limit` to cover the declared
+  iterations plus graph setup, guard, update, and exit steps. The runtime passes
+  it as a top-level LangGraph invocation setting.
 
 Use `runtime.context["values"]` for per-invocation dependencies and settings that
 must not be persisted in graph state. Add defaults under `runtime_context` in

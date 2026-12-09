@@ -18,6 +18,8 @@ dependencies = [
   "langchain-community>=0.3.19",
   "langchain-ollama>=0.2.3",
   "langsmith>=0.8.5",
+  "jsonschema>=4.18",
+  "referencing>=0.28.4",
 
   "fastapi>=0.115.8",
   "uvicorn>=0.34.0",

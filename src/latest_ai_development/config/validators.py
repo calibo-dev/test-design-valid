@@ -125,15 +125,12 @@ def _validate_connections_config() -> None:
             auth = config.get("authentication")
             if not isinstance(auth, Mapping):
                 raise ValueError(f"Snowflake connection '{name}' requires authentication field")
-            if (not isinstance(auth.get("directPatToken"), str)
-                    or not auth.get("directPatToken", "").strip()):
-                raise ValueError(
-                    f"Snowflake connection '{name}' authentication requires directPatToken field"
-                )
             if not isinstance(auth.get("secret"), str) or not auth.get("secret", "").strip():
                 raise ValueError(
                     f"Snowflake connection '{name}' authentication requires secret field"
                 )
+            if auth.keys() - {"secret"}:
+                raise ValueError(f"Snowflake connection '{name}' authentication accepts only 'secret'")
 
 
 def _validate_tools_config() -> set[str]:
@@ -418,6 +415,9 @@ def _validate_graph_config() -> None:
     resume_enabled = execution.get("resume_enabled", False)
     if not isinstance(resume_enabled, bool):
         raise ValueError("graph_config.yaml execution.resume_enabled must be a boolean")
+    recursion_limit = execution.get("recursion_limit")
+    if recursion_limit is not None and (type(recursion_limit) is not int or recursion_limit <= 0):
+        raise ValueError("graph_config.yaml execution.recursion_limit must be a positive integer")
 
     runtime_context = graph_config.get("runtime_context", {})
     if not isinstance(runtime_context, Mapping):
@@ -529,8 +529,6 @@ def _validate_graph_config() -> None:
                 node_config.get("writes_state", []),
                 field_name=f"Node '{node_id}' writes_state",
             )
-            if not writes_state:
-                raise ValueError(f"Node '{node_id}' writes_state must not be empty")
             state_fields = (
                 set(InputState.__annotations__)
                 | set(State.__annotations__)
@@ -566,6 +564,9 @@ def _validate_graph_config() -> None:
                 )
             command_sources.add(str(node_id))
             command_destinations_by_source[str(node_id)] = destinations
+
+    if len(deterministic_node_ids) == len(nodes):
+        raise ValueError("The current LangGraph template requires at least one agent-backed node.")
 
     registered_node_ids = set(NODE_REGISTRY)
     expected_registered_node_ids = (
@@ -707,6 +708,9 @@ def _validate_graph_config() -> None:
             "Nodes cannot mix direct and conditional outgoing edges or Command routes: "
             f"{sorted(mixed_sources)}"
         )
+
+    from latest_ai_development.graph.graph_builder import GraphBuilder
+    GraphBuilder._parallel_barriers(graph_config)
 
     reachable = _walk_graph(str(entry_point), adjacency)
     unreachable = node_ids - reachable

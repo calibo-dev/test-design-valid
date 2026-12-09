@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from importlib import import_module
 from inspect import isawaitable, signature
@@ -30,6 +31,7 @@ def register_tool(name: str, tool: Any) -> None:
 def get_tools_by_names(tool_names: Sequence[str] | None) -> list[Any]:
     resolved_tools: list[Any] = []
     seen_names: set[str] = set()
+    model_names: set[str] = set()
 
     for tool_name in tool_names or []:
         if not isinstance(tool_name, str):
@@ -43,6 +45,10 @@ def get_tools_by_names(tool_names: Sequence[str] | None) -> list[Any]:
         if tool is None:
             tool = _load_configured_tool(normalized_name)
         if tool is not None:
+            if isinstance(tool, BaseTool):
+                if tool.name in model_names:
+                    raise ValueError(f"Multiple assigned tools use the function name '{tool.name}'")
+                model_names.add(tool.name)
             resolved_tools.append(tool)
 
     return resolved_tools
@@ -121,7 +127,7 @@ def _adapt_tool(implementation: Any) -> Any:
         raise TypeError("Tool factories must return a native tool or an executable implementation")
     return StructuredTool.from_function(
         func=execute,
-        name=implementation.name,
+        name=re.sub(r"[^a-zA-Z0-9_-]+", "_", implementation.name),
         description=implementation.description,
         args_schema=args_schema,
         tags=getattr(implementation, "tags", []),

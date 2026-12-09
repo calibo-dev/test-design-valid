@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from inspect import Parameter, isawaitable, signature
 from typing import Any, cast
@@ -20,6 +21,35 @@ logger = logging.getLogger(__name__)
 
 
 class GraphBuilder:
+    @staticmethod
+    def _parallel_barriers(graph_config: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+        """Map the supported one-step fan-out shape to LangGraph barrier edges."""
+        successors: dict[str, set[str]] = defaultdict(set)
+        predecessors: dict[str, set[str]] = defaultdict(set)
+        for edge in graph_config.get("edges", []):
+            source, target = str(edge["from"]), str(edge["to"])
+            successors[source].add(target)
+            predecessors[target].add(source)
+        conditional = {str(edge["from"]) for edge in graph_config.get("conditional_edges", [])}
+        barriers = {}
+        for source, branches in successors.items():
+            if len(branches) < 2:
+                continue
+            joins = {next(iter(successors[branch])) for branch in branches
+                     if len(successors[branch]) == 1}
+            if (source in conditional or len(joins) != 1
+                    or any(branch in conditional or len(successors[branch]) != 1
+                           or predecessors[branch] != {source} for branch in branches)):
+                raise ValueError(f"Unsupported parallel fan-out from '{source}'")
+            join = joins.pop()
+            if join == "END":
+                # Independent terminal branches do not need a barrier.
+                continue
+            if predecessors[join] != branches or join in barriers:
+                raise ValueError(f"Unsupported parallel join from '{source}'")
+            barriers[join] = tuple(sorted(branches))
+        return barriers
+
     @staticmethod
     def _resolve_node_callable(
         node_id: str,
@@ -207,11 +237,17 @@ class GraphBuilder:
             )
 
         workflow.add_edge(START, str(graph_config["entry_point"]))
+        barriers = cls._parallel_barriers(graph_config)
         for edge_config in graph_config.get("edges", []):
+            if (str(edge_config["to"]) in barriers
+                    and str(edge_config["from"]) in barriers[str(edge_config["to"])]):
+                continue
             workflow.add_edge(
                 str(edge_config["from"]),
                 cls._resolve_target(str(edge_config["to"])),
             )
+        for join, branches in barriers.items():
+            workflow.add_edge(list(branches), join)
 
         for conditional_config in graph_config.get("conditional_edges", []):
             source = str(conditional_config["from"])

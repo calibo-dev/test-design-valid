@@ -6,7 +6,9 @@ from inspect import isawaitable
 from typing import Any
 from uuid import uuid4
 
-from langgraph.types import Command
+from jsonschema import Draft202012Validator
+from langgraph.types import Command, StateSnapshot
+from referencing import Registry
 
 from latest_ai_development.config.settings import get_graph_config, get_settings
 from latest_ai_development.graph.context import RuntimeContext
@@ -23,6 +25,18 @@ from latest_ai_development.tools.tool_registry import close_registered_tools
 from latest_ai_development.tracking import atrace_workflow_execution
 
 logger = logging.getLogger(__name__)
+
+
+class InvalidResumeValue(ValueError):
+    """The submitted answer does not satisfy the pending interrupt contract."""
+
+
+def _pending_interrupts(snapshot: StateSnapshot) -> dict[str, str]:
+    return {
+        item.id: task.name
+        for task in snapshot.tasks
+        for item in task.interrupts
+    }
 
 
 class LatestAiDevelopmentWorkflow:
@@ -156,6 +170,67 @@ class LatestAiDevelopmentWorkflow:
         logger.info("Workflow completed | flow_run_id=%s", flow_run_id)
         return result
 
+    def _resume_contract(self, node_id: str) -> tuple[str, dict[str, Any]] | None:
+        node = self.graph_config["nodes"].get(node_id, {})
+        interaction = (node.get("metadata") or {}).get("user_interaction")
+        if not interaction:
+            return None
+        field = interaction["response_field"]
+        spec = self.graph_config["state_contract"]["fields"][field]
+        schema = {"type": spec.get("field_type") or spec["type"], **(spec.get("json_schema") or {})}
+        if spec.get("enum") is not None:
+            schema["enum"] = spec["enum"]
+        return field, schema
+
+    async def describe_interrupts(self, interrupts: list[Any], thread_id: str) -> list[Any]:
+        graph = self.get_graph()
+        snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
+        pending = _pending_interrupts(snapshot)
+        descriptions = []
+        for item in interrupts:
+            value = getattr(item, "value", item)
+            interrupt_id = getattr(item, "id", "")
+            node_id = pending.get(interrupt_id)
+            contract = self._resume_contract(node_id) if node_id is not None else None
+            if contract is not None:
+                field, schema = contract
+                value = {
+                    **(value if isinstance(value, dict) else {"value": value}),
+                    "id": interrupt_id,
+                    "response_field": field,
+                    "response_schema": schema,
+                }
+            descriptions.append(value)
+        return descriptions
+
+    def _validate_resume(self, value: Any, pending: dict[str, str]) -> Command:
+        contracts = {
+            interrupt_id: self._resume_contract(node_id)
+            for interrupt_id, node_id in pending.items()
+        }
+        if not any(contracts.values()):
+            return Command(resume=value)
+
+        if isinstance(value, dict) and pending.keys() & value.keys():
+            if value.keys() - pending.keys():
+                raise InvalidResumeValue("Resume values must reference pending interrupt IDs")
+            answers = value
+        elif len(pending) == 1:
+            answers = {next(iter(pending)): value}
+        else:
+            raise InvalidResumeValue("Provide a resume value keyed by interrupt ID")
+
+        for interrupt_id, answer in answers.items():
+            contract = contracts[interrupt_id]
+            if contract is not None:
+                field, schema = contract
+                error = next(
+                    Draft202012Validator(schema, registry=Registry()).iter_errors(answer), None
+                )
+                if error is not None:
+                    raise InvalidResumeValue(f"Invalid resume value for '{field}': {error.message}")
+        return Command(resume=answers)
+
     async def _ainvoke(
         self,
         graph_input: State | Command,
@@ -172,13 +247,18 @@ class LatestAiDevelopmentWorkflow:
         self._active_threads.add(thread_id)
         try:
             graph = self.get_graph()
-            config = {"configurable": {"thread_id": thread_id}}
+            config: dict[str, Any] = {"configurable": {"thread_id": thread_id}}
+            recursion_limit = self.graph_config.get("execution", {}).get("recursion_limit")
+            if recursion_limit is not None:
+                config["recursion_limit"] = recursion_limit
             if graph.checkpointer is not None:
                 snapshot = await graph.aget_state(config)
-                interrupted = any(task.interrupts for task in snapshot.tasks)
-                if isinstance(graph_input, Command) and not interrupted:
-                    raise ValueError("No pending interrupt exists for this thread")
-                if not isinstance(graph_input, Command) and interrupted:
+                pending = _pending_interrupts(snapshot)
+                if isinstance(graph_input, Command):
+                    if not pending:
+                        raise ValueError("No pending interrupt exists for this thread")
+                    graph_input = self._validate_resume(graph_input.resume, pending)
+                elif pending:
                     raise ValueError("This thread is interrupted; use aresume() to continue")
             elif isinstance(graph_input, Command):
                 raise ValueError("Resume requires an enabled checkpointer")
